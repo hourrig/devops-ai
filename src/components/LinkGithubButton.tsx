@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { Plus } from "lucide-react";
+import { Button } from "../ui/Button";
 import { getGithubLinkStatus, linkGithubAccount } from "../lib/github";
 import type { GithubAccount, GithubLinkStart } from "../types/github";
 
@@ -58,20 +60,25 @@ export function LinkGithubButton({ onLinked }: { onLinked: (account: GithubAccou
   }
 
   return (
-    <div className="link-github">
+    <div className="flex flex-col gap-gutter-xs">
       {linking ? (
-        <p className="link-github__linking">
-          Approve code <strong>{linking.userCode}</strong> at{" "}
-          <button type="button" onClick={() => openUrl(linking.verificationUri)}>
+        <p className="text-body-sm text-light-on-surface-variant">
+          Approve code <strong className="font-mono text-light-on-surface">{linking.userCode}</strong> at{" "}
+          <button
+            type="button"
+            className="cursor-pointer text-light-primary underline"
+            onClick={() => openUrl(linking.verificationUri)}
+          >
             {linking.verificationUri}
           </button>
         </p>
       ) : (
-        <button type="button" className="link-github__button" onClick={handleLink}>
+        <Button variant="dark" pill={false} size="sm" className="w-full" onClick={handleLink}>
+          <Plus size={16} aria-hidden />
           Link GitHub
-        </button>
+        </Button>
       )}
-      {linkError && <p className="validation-error">{linkError}</p>}
+      {linkError && <p className="text-body-sm text-error">{linkError}</p>}
     </div>
   );
 }

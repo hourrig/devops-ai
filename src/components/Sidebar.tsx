@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Lock, Monitor, Search, UserCog } from "lucide-react";
 import {
   deleteGithubAccount,
   listGithubAccounts,
@@ -17,17 +18,16 @@ import { RentalStatus, type Rental } from "../types/rental";
 import type { GithubAccount, GithubRepo } from "../types/github";
 import { LinkGithubButton } from "./LinkGithubButton";
 import { RentalCostEstimate } from "./RentalCost";
+import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
+import { cx } from "../ui/cx";
+import { inputClass, Select } from "../ui/Field";
+import { SegmentedTabs, type TabItem } from "../ui/Tabs";
 
-const TABS: { id: SidebarTab; label: string }[] = [
-  { id: "repos", label: "Repositories" },
-  { id: "rentals", label: "Rentals" },
-];
-
-function statusBadge(rental: Rental): { label: string; tone: string } {
-  if (isLive(rental)) return { label: "● Running", tone: "live" };
-  if (rental.status === RentalStatus.FAILED) return { label: "Failed", tone: "failed" };
-  if (rental.status === RentalStatus.STOPPING) return { label: "Stopping…", tone: "busy" };
-  return { label: "Starting…", tone: "busy" };
+function statusBadge(rental: Rental): { label: string; dot: string } {
+  if (isLive(rental)) return { label: "Running", dot: "bg-signal-orange" };
+  if (rental.status === RentalStatus.FAILED) return { label: "Failed", dot: "bg-error" };
+  return { label: "Starting", dot: "bg-warning" };
 }
 
 export function Sidebar({ onOpenAccounts }: { onOpenAccounts: () => void }) {
@@ -115,127 +115,192 @@ export function Sidebar({ onOpenAccounts }: { onOpenAccounts: () => void }) {
     [rentals, githubAccountId, query],
   );
 
+  const rentalCount = Object.values(rentals).filter(isLive).length;
+  const tabs: TabItem<SidebarTab>[] = [
+    { id: "repos", label: "Projects" },
+    {
+      id: "rentals",
+      label: "Rentals",
+      badge:
+        rentalCount > 0 ? (
+          <Badge tone="signal" className="min-w-5 justify-center px-gutter-xs font-mono tabular-nums">
+            {rentalCount}
+          </Badge>
+        ) : undefined,
+    },
+  ];
+
   return (
-    <aside className="sidebar">
-      <div className="segmented" role="tablist" aria-label="Sidebar view">
-        {TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={sidebarTab === tab.id}
-            className={sidebarTab === tab.id ? "segmented__option active" : "segmented__option"}
-            onClick={() => dispatch({ type: "SIDEBAR_TAB_CHANGED", tab: tab.id })}
-          >
-            {tab.label}
-          </button>
-        ))}
+    <aside className="flex w-72 shrink-0 flex-col justify-between border-r border-light-outline-variant bg-light-surface-container-low">
+      <div className="flex min-h-0 flex-1 flex-col gap-gutter-md p-gutter-md">
+        <SegmentedTabs
+          label="Sidebar view"
+          items={tabs}
+          value={sidebarTab}
+          onChange={(tab) => dispatch({ type: "SIDEBAR_TAB_CHANGED", tab })}
+        />
+
+        {accounts.length > 0 && (
+          <div className="flex items-center gap-gutter-xs">
+            <Select
+              aria-label="GitHub account"
+              className="min-w-0 flex-1 font-sans text-body-sm"
+              value={githubAccountId ?? ""}
+              onChange={(e) => dispatch({ type: "GITHUB_ACCOUNT_SELECTED", accountId: e.target.value })}
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  GitHub · @{a.login}
+                </option>
+              ))}
+            </Select>
+            <Button variant="outline" size="sm" pill={false} onClick={handleUnlink}>
+              Unlink
+            </Button>
+          </div>
+        )}
+
+        <label className="relative flex items-center">
+          <Search
+            size={16}
+            aria-hidden
+            className="pointer-events-none absolute left-gutter-sm text-light-on-surface-variant"
+          />
+          <input
+            type="search"
+            className={cx(inputClass, "w-full pl-gutter-xl font-sans text-body-sm")}
+            placeholder={sidebarTab === "repos" ? "Search projects..." : "Search rentals..."}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+
+        <ul className="m-0 flex min-h-0 flex-1 list-none flex-col gap-gutter-xs overflow-y-auto p-0">
+          {sidebarTab === "repos" ? (
+            <>
+              {visibleRepos.map((repo) => {
+                const key = repoKey(githubAccountId!, repo.fullName);
+                const rental = rentalForKey(rentals, key);
+                const badge = rental ? statusBadge(rental) : null;
+                return (
+                  <li key={repo.id}>
+                    <SidebarRow
+                      selected={key === selectedRepoKey}
+                      onClick={() =>
+                        dispatch({
+                          type: "GITHUB_REPO_SELECTED",
+                          selection: { accountId: githubAccountId!, repo },
+                        })
+                      }
+                      lead={
+                        badge ? (
+                          <span className={cx("h-2 w-2 shrink-0 rounded-full", badge.dot)} title={badge.label} />
+                        ) : repo.private ? (
+                          <Lock size={14} aria-label="Private" className="shrink-0 text-light-on-surface-variant" />
+                        ) : null
+                      }
+                      name={repo.fullName}
+                      trail="GitHub"
+                    />
+                  </li>
+                );
+              })}
+              {accountsLoaded && !githubAccountId && (
+                <li className="p-gutter-sm text-body-sm text-light-on-surface-variant">
+                  Link a GitHub account to see your projects.
+                </li>
+              )}
+              {reposLoading && (
+                <li className="p-gutter-sm text-body-sm text-light-on-surface-variant">Loading projects…</li>
+              )}
+              {reposError && <li className="p-gutter-sm text-body-sm text-error">{reposError}</li>}
+              {githubAccountId && !reposLoading && !reposError && visibleRepos.length === 0 && (
+                <li className="p-gutter-sm text-body-sm text-light-on-surface-variant">
+                  {query ? "No projects match." : "No projects found."}
+                </li>
+              )}
+            </>
+          ) : (
+            <>
+              {visibleRentals.map((rental) => {
+                const key = rentalRepoKey(rental);
+                return (
+                  <li key={rental.id}>
+                    <button
+                      type="button"
+                      onClick={() => dispatch({ type: "RENTAL_SELECTED", rentalId: rental.id })}
+                      className={cx(
+                        "flex w-full cursor-pointer flex-col gap-gutter-xs rounded border bg-light-surface-container-lowest p-gutter-sm text-left",
+                        key === selectedRepoKey
+                          ? "border-light-on-surface"
+                          : "border-light-outline-variant hover:border-light-outline",
+                      )}
+                    >
+                      <span className="flex items-center justify-between gap-gutter-xs">
+                        <span className="truncate font-mono text-mono-sm">{rental.githubRepo!.fullName}</span>
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-signal-orange" />
+                      </span>
+                      <span className="font-mono text-label-sm tabular-nums text-light-on-surface-variant">
+                        AWS · {rental.machineProfile}
+                      </span>
+                      <span className="inline-flex items-center gap-gutter-xs text-label-sm text-success">
+                        <Monitor size={14} aria-hidden />
+                        Running <RentalCostEstimate rental={rental} compact />
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+              {visibleRentals.length === 0 && (
+                <li className="p-gutter-sm text-body-sm text-light-on-surface-variant">
+                  {query ? "No rentals match." : "No rentals yet. Start one from a project."}
+                </li>
+              )}
+            </>
+          )}
+        </ul>
       </div>
 
-      {accounts.length > 0 && (
-        <div className="sidebar__account">
-          <select
-            aria-label="GitHub account"
-            value={githubAccountId ?? ""}
-            onChange={(e) => dispatch({ type: "GITHUB_ACCOUNT_SELECTED", accountId: e.target.value })}
-          >
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.login}
-              </option>
-            ))}
-          </select>
-          <button type="button" onClick={handleUnlink}>
-            Unlink
-          </button>
-        </div>
-      )}
-
-      <input
-        type="search"
-        className="sidebar__search"
-        placeholder={sidebarTab === "repos" ? "Search repositories…" : "Search rentals…"}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
-
-      <ul className="sidebar__list">
-        {sidebarTab === "repos" ? (
-          <>
-            {visibleRepos.map((repo) => {
-              const key = repoKey(githubAccountId!, repo.fullName);
-              const rental = rentalForKey(rentals, key);
-              const badge = rental ? statusBadge(rental) : null;
-              return (
-                <li key={repo.id}>
-                  <button
-                    type="button"
-                    className={`sidebar__item${key === selectedRepoKey ? " selected" : ""}`}
-                    onClick={() =>
-                      dispatch({
-                        type: "GITHUB_REPO_SELECTED",
-                        selection: { accountId: githubAccountId!, repo },
-                      })
-                    }
-                  >
-                    <span className="sidebar__item-name">
-                      {repo.fullName}
-                      {repo.private ? " 🔒" : ""}
-                    </span>
-                    {badge && (
-                      <span className={`sidebar__badge sidebar__badge--${badge.tone}`}>
-                        {badge.label}
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-            {accountsLoaded && !githubAccountId && (
-              <li className="sidebar__empty">Link a GitHub account to see your repositories.</li>
-            )}
-            {reposLoading && <li className="sidebar__empty">Loading repositories…</li>}
-            {reposError && <li className="validation-error">{reposError}</li>}
-            {githubAccountId && !reposLoading && !reposError && visibleRepos.length === 0 && (
-              <li className="sidebar__empty">
-                {query ? "No repositories match." : "No repositories found."}
-              </li>
-            )}
-          </>
-        ) : (
-          <>
-            {visibleRentals.map((rental) => {
-              const key = rentalRepoKey(rental);
-              return (
-                <li key={rental.id}>
-                  <button
-                    type="button"
-                    className={`sidebar__item${key === selectedRepoKey ? " selected" : ""}`}
-                    onClick={() => dispatch({ type: "RENTAL_SELECTED", rentalId: rental.id })}
-                  >
-                    <span className="sidebar__item-name">{rental.githubRepo!.fullName}</span>
-                    <span className="sidebar__badge sidebar__badge--live">
-                      ● Running <RentalCostEstimate rental={rental} compact />
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-            {visibleRentals.length === 0 && (
-              <li className="sidebar__empty">
-                {query ? "No rentals match." : "No rentals yet. Start one from a repository."}
-              </li>
-            )}
-          </>
-        )}
-      </ul>
-
-      <div className="sidebar__footer">
-        <button type="button" className="sidebar__manage-accounts" onClick={onOpenAccounts}>
+      <div className="flex flex-col gap-gutter-xs border-t border-light-outline-variant bg-light-surface-container-low p-gutter-md">
+        <Button variant="outline" pill={false} size="sm" className="w-full" onClick={onOpenAccounts}>
+          <UserCog size={16} aria-hidden />
           Manage Accounts
-        </button>
+        </Button>
         <LinkGithubButton onLinked={handleLinked} />
       </div>
     </aside>
+  );
+}
+
+function SidebarRow({
+  selected,
+  onClick,
+  lead,
+  name,
+  trail,
+}: {
+  selected: boolean;
+  onClick: () => void;
+  lead: ReactNode;
+  name: string;
+  trail: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cx(
+        "flex w-full cursor-pointer items-center justify-between gap-gutter-xs rounded border px-gutter-sm py-gutter-xs text-left",
+        selected
+          ? "border-light-on-surface bg-light-surface-container-lowest"
+          : "border-transparent hover:bg-light-surface-container",
+      )}
+    >
+      <span className="flex min-w-0 items-center gap-gutter-xs">
+        {lead}
+        <span className="truncate font-mono text-mono-sm">{name}</span>
+      </span>
+      <span className="shrink-0 text-label-sm text-light-on-surface-variant">{trail}</span>
+    </button>
   );
 }

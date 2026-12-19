@@ -1,3 +1,4 @@
+import { AppHeader } from "../components/AppHeader";
 import { Sidebar } from "../components/Sidebar";
 import { useRentalState } from "../state/RentalContext";
 import { rentalForKey } from "../state/rentalReducer";
@@ -21,9 +22,11 @@ export function WorkspaceScreen({ onOpenAccounts }: { onOpenAccounts: () => void
     state.selectedRepoKey !== null;
 
   return (
-    <div className="workspace">
-      <Sidebar onOpenAccounts={onOpenAccounts} />
-      <main className="workspace__detail">
+    <div className="flex h-screen flex-col bg-light-surface text-left">
+      <AppHeader onOpenSettings={onOpenAccounts} />
+      <div className="flex min-h-0 flex-1">
+        <Sidebar onOpenAccounts={onOpenAccounts} />
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-gutter-lg">
         {Object.values(state.rentals)
           .filter((r) => r.status !== RentalStatus.RELEASED)
           .map((rental) => (
@@ -31,9 +34,12 @@ export function WorkspaceScreen({ onOpenAccounts }: { onOpenAccounts: () => void
           ))}
         {showSetup && <RepoSetup onOpenAccounts={onOpenAccounts} />}
         {!selectedRental && !showSetup && (
-          <p className="workspace__empty">Select a repository or rental to get started.</p>
+          <p className="text-body-md text-light-on-surface-variant">
+            Select a project or rental to get started.
+          </p>
         )}
-      </main>
+        </main>
+      </div>
     </div>
   );
 }
