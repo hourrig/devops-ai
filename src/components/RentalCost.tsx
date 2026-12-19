@@ -48,8 +48,8 @@ export function RentalActualCost({ rental }: { rental: Rental }) {
   }
 
   return (
-    <span className="inline-flex items-center gap-gutter-sm font-mono text-label-sm tabular-nums text-light-on-surface-variant">
-      <span>
+    <span className="inline-flex shrink-0 items-center gap-gutter-sm font-mono text-label-sm tabular-nums text-light-on-surface-variant">
+      <span className="max-w-xs truncate" title={actual?.state === "unavailable" ? actual.reason : undefined}>
         Actual (AWS):{" "}
         {actual?.state === "available" ? (
           <>
