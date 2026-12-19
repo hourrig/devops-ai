@@ -110,3 +110,11 @@ Routing (`App.tsx`) is a plain conditional, not a router library: `state.rental`
 - [`RENTAL_LIFECYCLE.md`](RENTAL_LIFECYCLE.md) — what drives `RENTAL_UPDATED` dispatches over time
 - [`IPC_API_REFERENCE.md`](IPC_API_REFERENCE.md) — what `awsRentalService`/`lib/*` actually call into
 - [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) — status of `TerminalPanel` and the mock-service runtime switch
+
+## Styling (HourRig design system)
+
+- Tailwind v4 via `@tailwindcss/vite`. Design tokens (colors, spacing, radii, type scale) live in `src/styles/theme.css` under `@theme`; light theme only.
+- Fonts (Geist, Geist Mono) are bundled with `@fontsource`, icons come from `lucide-react`. Nothing loads from a CDN.
+- Shared primitives are in `src/ui/` (`Button`, `Badge`, `Modal`, `Tabs`, `Field`, `Card`, `ProviderLogo`). Modals use a native `<dialog>`.
+- `src/screens/SettingsModal.tsx` replaced the old accounts screen. Account lists refresh through the events in `src/lib/events.ts`.
+- UI-only for now: the max-cap killswitch (`src/state/useMaxCap.ts`, stored in localStorage, not enforced) and the non-AWS providers and non-GitHub Git hosts, which are shown as "coming soon".
