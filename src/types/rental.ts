@@ -33,6 +33,8 @@ export interface Rental {
   // Set when the rental was started from a GitHub repo — the key the
   // sidebar uses to tie a rental back to its repo.
   githubRepo?: GithubRepoSelectionRequest | null;
+  // Set when the rental was started from a local folder (copied to the VM).
+  localProject?: LocalProjectSelection | null;
   // Billing starts when the instance launches (startedAt only lands once the
   // desktop is ready, minutes later). Null until then.
   launchedAt?: string | null;
@@ -47,6 +49,12 @@ export interface Rental {
 export type ActualCost =
   | { state: "available"; amountUsd: number; throughDate: string }
   | { state: "unavailable"; reason: string };
+
+// Mirrors the Rust `LocalProjectSelection` struct.
+export interface LocalProjectSelection {
+  path: string;
+  name: string;
+}
 
 // Mirrors the Rust `GithubRepoSelection` struct — sent to `start_rental` when
 // the chosen project came from GitHub.
@@ -68,6 +76,8 @@ export interface CreateRentalRequest {
   vmUsername: string;
   vmPassword: string;
   githubRepo?: GithubRepoSelectionRequest;
+  // A folder on this machine to copy to the VM instead of cloning a repo.
+  localProject?: LocalProjectSelection;
   ides: Ide[];
   tools: ToolRequirement[];
 }

@@ -1,5 +1,7 @@
+import { AddProjectModal } from "../components/AddProjectModal";
 import { AppHeader } from "../components/AppHeader";
 import { Sidebar } from "../components/Sidebar";
+import { useState } from "react";
 import { useRentalState } from "../state/RentalContext";
 import { rentalForKey } from "../state/rentalReducer";
 import { useProjectDetection } from "../state/useProjectDetection";
@@ -11,7 +13,8 @@ import { VmDetail } from "./VmDetail";
 // Master/detail landing screen: repos and rentals on the left, the selected
 // one on the right. Every live rental keeps its own mounted VmDetail.
 export function WorkspaceScreen({ onOpenAccounts }: { onOpenAccounts: () => void }) {
-  const { state } = useRentalState();
+  const { state, dispatch } = useRentalState();
+  const [addOpen, setAddOpen] = useState(false);
   useProjectDetection();
   useRentalSync();
 
@@ -25,7 +28,7 @@ export function WorkspaceScreen({ onOpenAccounts }: { onOpenAccounts: () => void
     <div className="flex h-screen flex-col bg-light-surface text-left">
       <AppHeader onOpenSettings={onOpenAccounts} />
       <div className="flex min-h-0 flex-1">
-        <Sidebar onOpenAccounts={onOpenAccounts} />
+        <Sidebar onOpenAccounts={onOpenAccounts} onAddProject={() => setAddOpen(true)} />
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-gutter-lg">
         {Object.values(state.rentals)
           .filter((r) => r.status !== RentalStatus.RELEASED)
@@ -40,6 +43,26 @@ export function WorkspaceScreen({ onOpenAccounts }: { onOpenAccounts: () => void
         )}
         </main>
       </div>
+      {addOpen && (
+        <AddProjectModal
+          onClose={() => setAddOpen(false)}
+          onOpenSettings={onOpenAccounts}
+          onAdded={(project) => {
+            dispatch({ type: "SIDEBAR_TAB_CHANGED", tab: "repos" });
+            if (project.source === "github") {
+              dispatch({
+                type: "GITHUB_REPO_SELECTED",
+                selection: { accountId: project.accountId, repo: project.repo },
+              });
+            } else if (project.source === "local") {
+              dispatch({
+                type: "LOCAL_PROJECT_SELECTED",
+                project: { path: project.path, name: project.name },
+              });
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

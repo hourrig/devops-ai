@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   createInitialState,
+  localKey,
   rentalForKey,
   rentalReducer,
+  rentalRepoKey,
   repoKey,
   type AppState,
 } from "./rentalReducer";
@@ -174,6 +176,39 @@ describe("per-repo setup drafts", () => {
     expect(state.projectKind).toBe("android");
     expect(state.selectedTools).toEqual([node]);
     expect(state.selectedIdes).toEqual(["vscode", "androidStudio"]);
+  });
+});
+
+describe("local projects", () => {
+  const folder = { path: "/Users/me/trainer", name: "trainer" };
+
+  it("selects a local folder and clears any GitHub selection", () => {
+    let state = rentalReducer(initial(), {
+      type: "GITHUB_REPO_SELECTED",
+      selection: { accountId: "gh-1", repo: repo("app-a") },
+    });
+    state = rentalReducer(state, { type: "LOCAL_PROJECT_SELECTED", project: folder });
+    expect(state.selectedGithubRepo).toBeNull();
+    expect(state.selectedLocalProject).toEqual(folder);
+    expect(state.selectedRepoKey).toBe(localKey(folder.path));
+  });
+
+  it("parks and restores the form when switching between a repo and a folder", () => {
+    const node = { tool: "node", version: "20", source: "readme" } as const;
+    let state = rentalReducer(initial(), { type: "LOCAL_PROJECT_SELECTED", project: folder });
+    state = rentalReducer(state, { type: "PROJECT_DETECTED", kind: "android", tools: [node] });
+    state = rentalReducer(state, {
+      type: "GITHUB_REPO_SELECTED",
+      selection: { accountId: "gh-1", repo: repo("app-a") },
+    });
+    expect(state.selectedTools).toEqual([]);
+    state = rentalReducer(state, { type: "LOCAL_PROJECT_SELECTED", project: folder });
+    expect(state.selectedTools).toEqual([node]);
+  });
+
+  it("ties a local rental to its folder key", () => {
+    const local = { ...rental, githubRepo: null, localProject: folder };
+    expect(rentalRepoKey(local)).toBe(localKey(folder.path));
   });
 });
 

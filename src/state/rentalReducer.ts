@@ -4,7 +4,7 @@ import {
   type ProjectKind,
   type ToolRequirement,
 } from "../types/project";
-import { RentalStatus, type Rental } from "../types/rental";
+import { RentalStatus, type LocalProjectSelection, type Rental } from "../types/rental";
 import type { GithubRepo } from "../types/github";
 
 export interface SelectedGithubRepo {
@@ -20,10 +20,15 @@ export function repoKey(accountId: string, fullName: string): string {
   return `${accountId}/${fullName}`;
 }
 
+export function localKey(path: string): string {
+  return `local/${path}`;
+}
+
 export function rentalRepoKey(rental: Rental): string | null {
-  return rental.githubRepo
-    ? repoKey(rental.githubRepo.githubAccountId, rental.githubRepo.fullName)
-    : null;
+  if (rental.githubRepo) {
+    return repoKey(rental.githubRepo.githubAccountId, rental.githubRepo.fullName);
+  }
+  return rental.localProject ? localKey(rental.localProject.path) : null;
 }
 
 // A rental that has completed creation successfully.
@@ -63,6 +68,8 @@ export interface AppState {
   // setup form, which needs `selectedGithubRepo` to be that same repo.
   selectedRepoKey: string | null;
   selectedGithubRepo: SelectedGithubRepo | null;
+  // Mutually exclusive with selectedGithubRepo: a folder on this machine.
+  selectedLocalProject: LocalProjectSelection | null;
   drafts: Record<string, SetupDraft>;
   // Setup form values for `selectedGithubRepo` — seeded from detection, then edited.
   // null while detection is still running.
@@ -83,6 +90,7 @@ export type AppAction =
   | { type: "SIDEBAR_TAB_CHANGED"; tab: SidebarTab }
   | { type: "GITHUB_ACCOUNT_SELECTED"; accountId: string | null }
   | { type: "GITHUB_REPO_SELECTED"; selection: SelectedGithubRepo }
+  | { type: "LOCAL_PROJECT_SELECTED"; project: LocalProjectSelection }
   | { type: "RENTAL_SELECTED"; rentalId: string }
   | { type: "PROJECT_DETECTED"; kind: ProjectKind | null; tools: ToolRequirement[] }
   | { type: "IDES_CHANGED"; ides: Ide[] }
@@ -102,6 +110,7 @@ export function createInitialState(): AppState {
     githubAccountId: null,
     selectedRepoKey: null,
     selectedGithubRepo: null,
+    selectedLocalProject: null,
     drafts: {},
     projectKind: null,
     selectedIdes: EMPTY_DRAFT.selectedIdes,
@@ -115,6 +124,30 @@ export function createInitialState(): AppState {
   };
 }
 
+// The key of whatever the setup form currently edits, if anything.
+function setupKey(state: AppState): string | null {
+  if (state.selectedGithubRepo) {
+    return repoKey(state.selectedGithubRepo.accountId, state.selectedGithubRepo.repo.fullName);
+  }
+  return state.selectedLocalProject ? localKey(state.selectedLocalProject.path) : null;
+}
+
+// Park the outgoing project's form and restore the incoming one's.
+function switchSetupTarget(state: AppState, incomingKey: string) {
+  const outgoing = setupKey(state);
+  const drafts = outgoing
+    ? {
+        ...state.drafts,
+        [outgoing]: {
+          projectKind: state.projectKind,
+          selectedIdes: state.selectedIdes,
+          selectedTools: state.selectedTools,
+        },
+      }
+    : state.drafts;
+  return { drafts, draft: drafts[incomingKey] ?? EMPTY_DRAFT };
+}
+
 export function rentalReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case "SIDEBAR_TAB_CHANGED":
@@ -124,23 +157,26 @@ export function rentalReducer(state: AppState, action: AppAction): AppState {
     case "GITHUB_REPO_SELECTED": {
       const { accountId, repo } = action.selection;
       const key = repoKey(accountId, repo.fullName);
-      // Park the outgoing repo's form and restore the incoming one's.
-      const drafts = state.selectedGithubRepo
-        ? {
-            ...state.drafts,
-            [repoKey(state.selectedGithubRepo.accountId, state.selectedGithubRepo.repo.fullName)]: {
-              projectKind: state.projectKind,
-              selectedIdes: state.selectedIdes,
-              selectedTools: state.selectedTools,
-            },
-          }
-        : state.drafts;
-      const draft = drafts[key] ?? EMPTY_DRAFT;
+      const { drafts, draft } = switchSetupTarget(state, key);
       return {
         ...state,
         drafts,
         selectedRepoKey: key,
         selectedGithubRepo: action.selection,
+        selectedLocalProject: null,
+        ...draft,
+        error: null,
+      };
+    }
+    case "LOCAL_PROJECT_SELECTED": {
+      const key = localKey(action.project.path);
+      const { drafts, draft } = switchSetupTarget(state, key);
+      return {
+        ...state,
+        drafts,
+        selectedRepoKey: key,
+        selectedGithubRepo: null,
+        selectedLocalProject: action.project,
         ...draft,
         error: null,
       };

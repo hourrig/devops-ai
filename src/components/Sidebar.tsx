@@ -1,135 +1,109 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Lock, Monitor, Search, UserCog } from "lucide-react";
-import {
-  deleteGithubAccount,
-  listGithubAccounts,
-  listGithubRepos,
-} from "../lib/github";
+import { FolderPlus, Lock, Monitor, Search, Trash2, UserCog } from "lucide-react";
 import { GITHUB_ACCOUNTS_CHANGED } from "../lib/events";
+import { listGithubAccounts } from "../lib/github";
 import { matchesQuery } from "../lib/repoFilter";
+import { projectKey, projectName } from "../lib/savedProjects";
 import {
   isLive,
   rentalForKey,
   rentalRepoKey,
-  repoKey,
   type SidebarTab,
 } from "../state/rentalReducer";
 import { useRentalState } from "../state/RentalContext";
+import { useSavedProjects } from "../state/useSavedProjects";
 import { RentalStatus, type Rental } from "../types/rental";
-import type { GithubAccount, GithubRepo } from "../types/github";
-import { LinkGithubButton } from "./LinkGithubButton";
+import type { GithubAccount } from "../types/github";
+import { SOURCE_LABELS, type SavedProject } from "../types/savedProject";
 import { RentalCostEstimate } from "./RentalCost";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/cx";
 import { inputClass, Select } from "../ui/Field";
 import { SegmentedTabs, type TabItem } from "../ui/Tabs";
 
-function statusBadge(rental: Rental): { label: string; dot: string } {
+function statusDot(rental: Rental): { label: string; dot: string } {
   if (isLive(rental)) return { label: "Running", dot: "bg-signal-orange" };
   if (rental.status === RentalStatus.FAILED) return { label: "Failed", dot: "bg-error" };
   return { label: "Starting", dot: "bg-warning" };
 }
 
-export function Sidebar({ onOpenAccounts }: { onOpenAccounts: () => void }) {
+// "all", "local", or "github:<account id>".
+type SourceFilter = string;
+
+function matchesSource(project: SavedProject, filter: SourceFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "local") return project.source === "local";
+  return project.source === "github" && filter === `github:${project.accountId}`;
+}
+
+export function Sidebar({
+  onOpenAccounts,
+  onAddProject,
+}: {
+  onOpenAccounts: () => void;
+  onAddProject: () => void;
+}) {
   const { state, dispatch } = useRentalState();
-  const { sidebarTab, githubAccountId, selectedRepoKey, rentals } = state;
+  const { sidebarTab, selectedRepoKey, rentals } = state;
+  const { projects, remove } = useSavedProjects();
 
   const [accounts, setAccounts] = useState<GithubAccount[]>([]);
-  const [accountsLoaded, setAccountsLoaded] = useState(false);
-  const [repos, setRepos] = useState<GithubRepo[]>([]);
-  const [reposLoading, setReposLoading] = useState(false);
-  const [reposError, setReposError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<SourceFilter>("all");
   const [query, setQuery] = useState("");
-
-  async function refreshAccounts(): Promise<GithubAccount[]> {
-    const list = await listGithubAccounts();
-    setAccounts(list);
-    return list;
-  }
+  const [pendingRemove, setPendingRemove] = useState<SavedProject | null>(null);
 
   useEffect(() => {
-    refreshAccounts()
-      .then((list) => {
-        if (!githubAccountId && list.length > 0) {
-          dispatch({ type: "GITHUB_ACCOUNT_SELECTED", accountId: list[0].id });
-        }
-      })
-      .catch(() => {})
-      .finally(() => setAccountsLoaded(true));
-    // Only fetch once on mount; linking/unlinking refreshes explicitly.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const load = () =>
+      listGithubAccounts()
+        .then(setAccounts)
+        .catch(() => {});
+    void load();
+    window.addEventListener(GITHUB_ACCOUNTS_CHANGED, load);
+    return () => window.removeEventListener(GITHUB_ACCOUNTS_CHANGED, load);
   }, []);
 
-  useEffect(() => {
-    const onChanged = () => {
-      refreshAccounts()
-        .then((list) => {
-          if (!list.some((a) => a.id === githubAccountId)) {
-            dispatch({ type: "GITHUB_ACCOUNT_SELECTED", accountId: list[0]?.id ?? null });
-          }
-        })
-        .catch(() => {});
-    };
-    window.addEventListener(GITHUB_ACCOUNTS_CHANGED, onChanged);
-    return () => window.removeEventListener(GITHUB_ACCOUNTS_CHANGED, onChanged);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [githubAccountId]);
+  // A filter pointing at an unlinked account would hide everything.
+  const effectiveFilter =
+    filter.startsWith("github:") && !accounts.some((a) => `github:${a.id}` === filter)
+      ? "all"
+      : filter;
 
-  useEffect(() => {
-    if (!githubAccountId) {
-      setRepos([]);
-      return;
-    }
-    let cancelled = false;
-    setReposLoading(true);
-    setReposError(null);
-    listGithubRepos(githubAccountId)
-      .then((list) => {
-        if (!cancelled) setRepos(list);
-      })
-      .catch((err) => {
-        if (!cancelled) setReposError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setReposLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [githubAccountId]);
-
-  async function handleLinked(account: GithubAccount) {
-    await refreshAccounts();
-    dispatch({ type: "GITHUB_ACCOUNT_SELECTED", accountId: account.id });
-  }
-
-  async function handleUnlink() {
-    if (!githubAccountId) return;
-    await deleteGithubAccount(githubAccountId);
-    const list = await refreshAccounts();
-    dispatch({ type: "GITHUB_ACCOUNT_SELECTED", accountId: list[0]?.id ?? null });
-  }
-
-  const visibleRepos = useMemo(
-    () => repos.filter((r) => matchesQuery(query, r.fullName)),
-    [repos, query],
+  const visibleProjects = useMemo(
+    () =>
+      projects.filter(
+        (p) => matchesSource(p, effectiveFilter) && matchesQuery(query, projectName(p)),
+      ),
+    [projects, effectiveFilter, query],
   );
 
-  // A repo "moves" to Rentals once its rental is live; it stays in Repositories too.
   const visibleRentals = useMemo(
     () =>
       Object.values(rentals)
         .filter(
           (r) =>
             isLive(r) &&
-            r.githubRepo &&
-            (!githubAccountId || r.githubRepo.githubAccountId === githubAccountId) &&
-            matchesQuery(query, r.githubRepo.fullName, r.projectName),
+            (r.githubRepo || r.localProject) &&
+            matchesQuery(query, r.githubRepo?.fullName ?? "", r.localProject?.name ?? "", r.projectName),
         )
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    [rentals, githubAccountId, query],
+    [rentals, query],
   );
+
+  function selectProject(project: SavedProject) {
+    if (project.source === "github") {
+      dispatch({
+        type: "GITHUB_REPO_SELECTED",
+        selection: { accountId: project.accountId, repo: project.repo },
+      });
+    } else {
+      dispatch({
+        type: "LOCAL_PROJECT_SELECTED",
+        project: { path: project.path, name: project.name },
+      });
+    }
+  }
 
   const rentalCount = Object.values(rentals).filter(isLive).length;
   const tabs: TabItem<SidebarTab>[] = [
@@ -156,24 +130,21 @@ export function Sidebar({ onOpenAccounts }: { onOpenAccounts: () => void }) {
           onChange={(tab) => dispatch({ type: "SIDEBAR_TAB_CHANGED", tab })}
         />
 
-        {accounts.length > 0 && (
-          <div className="flex items-center gap-gutter-xs">
-            <Select
-              aria-label="GitHub account"
-              className="min-w-0 flex-1 font-sans text-body-sm"
-              value={githubAccountId ?? ""}
-              onChange={(e) => dispatch({ type: "GITHUB_ACCOUNT_SELECTED", accountId: e.target.value })}
-            >
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  GitHub · @{a.login}
-                </option>
-              ))}
-            </Select>
-            <Button variant="outline" size="sm" pill={false} onClick={handleUnlink}>
-              Unlink
-            </Button>
-          </div>
+        {sidebarTab === "repos" && (
+          <Select
+            aria-label="Filter project source"
+            className="w-full font-sans text-body-sm"
+            value={effectiveFilter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="all">All sources</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={`github:${a.id}`}>
+                GitHub · @{a.login}
+              </option>
+            ))}
+            <option value="local">Local folders</option>
+          </Select>
         )}
 
         <label className="relative flex items-center">
@@ -194,45 +165,34 @@ export function Sidebar({ onOpenAccounts }: { onOpenAccounts: () => void }) {
         <ul className="m-0 flex min-h-0 flex-1 list-none flex-col gap-gutter-xs overflow-y-auto p-0">
           {sidebarTab === "repos" ? (
             <>
-              {visibleRepos.map((repo) => {
-                const key = repoKey(githubAccountId!, repo.fullName);
+              {visibleProjects.map((project) => {
+                const key = projectKey(project);
                 const rental = rentalForKey(rentals, key);
-                const badge = rental ? statusBadge(rental) : null;
+                const dot = rental ? statusDot(rental) : null;
                 return (
-                  <li key={repo.id}>
-                    <SidebarRow
+                  <li key={key}>
+                    <ProjectRow
                       selected={key === selectedRepoKey}
-                      onClick={() =>
-                        dispatch({
-                          type: "GITHUB_REPO_SELECTED",
-                          selection: { accountId: githubAccountId!, repo },
-                        })
-                      }
+                      onSelect={() => selectProject(project)}
+                      onRemove={() => setPendingRemove(project)}
                       lead={
-                        badge ? (
-                          <span className={cx("h-2 w-2 shrink-0 rounded-full", badge.dot)} title={badge.label} />
-                        ) : repo.private ? (
+                        dot ? (
+                          <span className={cx("h-2 w-2 shrink-0 rounded-full", dot.dot)} title={dot.label} />
+                        ) : project.source === "github" && project.repo.private ? (
                           <Lock size={14} aria-label="Private" className="shrink-0 text-light-on-surface-variant" />
                         ) : null
                       }
-                      name={repo.fullName}
-                      trail="GitHub"
+                      name={projectName(project)}
+                      trail={SOURCE_LABELS[project.source]}
                     />
                   </li>
                 );
               })}
-              {accountsLoaded && !githubAccountId && (
+              {visibleProjects.length === 0 && (
                 <li className="p-gutter-sm text-body-sm text-light-on-surface-variant">
-                  Link a GitHub account to see your projects.
-                </li>
-              )}
-              {reposLoading && (
-                <li className="p-gutter-sm text-body-sm text-light-on-surface-variant">Loading projects…</li>
-              )}
-              {reposError && <li className="p-gutter-sm text-body-sm text-error">{reposError}</li>}
-              {githubAccountId && !reposLoading && !reposError && visibleRepos.length === 0 && (
-                <li className="p-gutter-sm text-body-sm text-light-on-surface-variant">
-                  {query ? "No projects match." : "No projects found."}
+                  {projects.length === 0
+                    ? "No projects yet. Add one to get started."
+                    : "No projects match."}
                 </li>
               )}
             </>
@@ -253,7 +213,9 @@ export function Sidebar({ onOpenAccounts }: { onOpenAccounts: () => void }) {
                       )}
                     >
                       <span className="flex items-center justify-between gap-gutter-xs">
-                        <span className="truncate font-mono text-mono-sm">{rental.githubRepo!.fullName}</span>
+                        <span className="truncate font-mono text-mono-sm">
+                          {rental.githubRepo?.fullName ?? rental.localProject?.name ?? rental.projectName}
+                        </span>
                         <span className="h-2 w-2 shrink-0 rounded-full bg-signal-orange" />
                       </span>
                       <span className="font-mono text-label-sm tabular-nums text-light-on-surface-variant">
@@ -282,41 +244,74 @@ export function Sidebar({ onOpenAccounts }: { onOpenAccounts: () => void }) {
           <UserCog size={16} aria-hidden />
           Manage Accounts
         </Button>
-        <LinkGithubButton onLinked={handleLinked} />
+        <Button variant="dark" pill={false} size="sm" className="w-full" onClick={onAddProject}>
+          <FolderPlus size={16} aria-hidden />
+          Add project
+        </Button>
       </div>
+
+      {pendingRemove && (
+        <ConfirmDialog
+          title="Remove project?"
+          message={`Remove ${projectName(pendingRemove)} from your projects? Any running VM stays under Rentals.`}
+          confirmLabel="Remove"
+          onConfirm={() => {
+            remove(projectKey(pendingRemove));
+            setPendingRemove(null);
+          }}
+          onCancel={() => setPendingRemove(null)}
+        />
+      )}
     </aside>
   );
 }
 
-function SidebarRow({
+function ProjectRow({
   selected,
-  onClick,
+  onSelect,
+  onRemove,
   lead,
   name,
   trail,
 }: {
   selected: boolean;
-  onClick: () => void;
+  onSelect: () => void;
+  onRemove: () => void;
   lead: ReactNode;
   name: string;
   trail: string;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <div
       className={cx(
-        "flex w-full cursor-pointer items-center justify-between gap-gutter-xs rounded border px-gutter-sm py-gutter-xs text-left",
+        "group relative flex items-center rounded border",
         selected
           ? "border-light-on-surface bg-light-surface-container-lowest"
           : "border-transparent hover:bg-light-surface-container",
       )}
     >
-      <span className="flex min-w-0 items-center gap-gutter-xs">
-        {lead}
-        <span className="truncate font-mono text-mono-sm">{name}</span>
-      </span>
-      <span className="shrink-0 text-label-sm text-light-on-surface-variant">{trail}</span>
-    </button>
+      <button
+        type="button"
+        onClick={onSelect}
+        className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-gutter-xs px-gutter-sm py-gutter-xs text-left"
+      >
+        <span className="flex min-w-0 items-center gap-gutter-xs">
+          {lead}
+          <span className="truncate font-mono text-mono-sm">{name}</span>
+        </span>
+        <span className="shrink-0 text-label-sm text-light-on-surface-variant group-focus-within:hidden group-hover:hidden">
+          {trail}
+        </span>
+      </button>
+      <button
+        type="button"
+        aria-label={`Remove ${name}`}
+        title="Remove project"
+        onClick={onRemove}
+        className="mr-gutter-xs hidden h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-light-on-surface-variant hover:bg-error-container hover:text-error focus:inline-flex group-focus-within:inline-flex group-hover:inline-flex"
+      >
+        <Trash2 size={14} aria-hidden />
+      </button>
+    </div>
   );
 }
