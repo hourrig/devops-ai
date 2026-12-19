@@ -33,6 +33,15 @@
     ],
     "resources": {
       "resources/ansible": "ansible"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFCMDY4RjlFOTlGRERENEYKUldSUDNmMlpubzhHcTNrdThhSEE0eWRELzZoaFIxTEVSbEpEd1N3dStzd05rZlVCYURUTm1sMncK",
+      "endpoints": [
+        "https://github.com/hourrig/devops-ai/releases/latest/download/latest.json"
+      ]
     }
   }
 }
