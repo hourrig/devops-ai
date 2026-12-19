@@ -11,6 +11,7 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Field, Input, Select } from "../ui/Field";
 import { Modal } from "../ui/Modal";
+import { useUpdater } from "../state/UpdateContext";
 import { PROVIDER_NAMES, ProviderLogo, type Provider } from "../ui/ProviderLogo";
 
 function maskAccessKey(key: string): string {
@@ -44,6 +45,37 @@ function Row({
         Remove
       </Button>
     </div>
+  );
+}
+
+function UpdatesSection() {
+  const { currentVersion, phase, update, lastResult, error, checkNow, openDialog } = useUpdater();
+  const checking = phase === "checking";
+
+  return (
+    <section className="flex flex-col gap-gutter-sm">
+      <h2 className="text-title-md">Software update</h2>
+      <div className="flex flex-wrap items-center justify-between gap-gutter-md rounded border border-light-outline-variant bg-light-surface-container-low p-gutter-md">
+        <div>
+          <p className="font-mono text-mono-md">Version {currentVersion ?? "…"}</p>
+          <p className="text-body-sm text-light-on-surface-variant">
+            {lastResult === "up-to-date" && "You're up to date."}
+            {lastResult === "available" && update && `Version ${update.version} is available.`}
+            {lastResult === "error" && (error ?? "Could not check for updates.")}
+            {lastResult === "none" && "The app checks for updates when it starts."}
+          </p>
+        </div>
+        {lastResult === "available" && update ? (
+          <Button variant="primary" onClick={openDialog}>
+            View update
+          </Button>
+        ) : (
+          <Button disabled={checking} onClick={() => void checkNow()}>
+            {checking ? "Checking…" : "Check for updates"}
+          </Button>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -126,6 +158,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             keychain and never transmitted to HourRig servers.
           </p>
         </div>
+
+        <UpdatesSection />
 
         <section className="flex flex-col gap-gutter-sm">
           <h2 className="text-title-md">Cloud VM Provider Accounts</h2>

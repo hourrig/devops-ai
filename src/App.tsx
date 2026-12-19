@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { RentalProvider } from "./state/RentalContext";
 import { WorkspaceScreen } from "./screens/WorkspaceScreen";
+import { UpdateDialog } from "./components/UpdateDialog";
+import { UpdateProvider } from "./state/UpdateContext";
 import { SettingsModal } from "./screens/SettingsModal";
 
 function Router() {
@@ -19,7 +21,10 @@ function Router() {
 function App() {
   return (
     <RentalProvider>
-      <Router />
+      <UpdateProvider>
+        <Router />
+        <UpdateDialog />
+      </UpdateProvider>
     </RentalProvider>
   );
 }
