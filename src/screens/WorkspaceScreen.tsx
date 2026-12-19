@@ -28,7 +28,7 @@ export function WorkspaceScreen({ onOpenAccounts }: { onOpenAccounts: () => void
     <div className="flex h-screen flex-col bg-light-surface text-left">
       <AppHeader onOpenSettings={onOpenAccounts} />
       <div className="flex min-h-0 flex-1">
-        <Sidebar onOpenAccounts={onOpenAccounts} onAddProject={() => setAddOpen(true)} />
+        <Sidebar onAddProject={() => setAddOpen(true)} />
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-gutter-lg">
         {Object.values(state.rentals)
           .filter((r) => r.status !== RentalStatus.RELEASED)

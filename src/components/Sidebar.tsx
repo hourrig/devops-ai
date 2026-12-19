@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { FolderPlus, Lock, Monitor, Search, Trash2, UserCog } from "lucide-react";
+import { FolderPlus, Lock, Monitor, Search, Trash2 } from "lucide-react";
 import { GITHUB_ACCOUNTS_CHANGED } from "../lib/events";
 import { listGithubAccounts } from "../lib/github";
 import { matchesQuery } from "../lib/repoFilter";
@@ -38,13 +38,7 @@ function matchesSource(project: SavedProject, filter: SourceFilter): boolean {
   return project.source === "github" && filter === `github:${project.accountId}`;
 }
 
-export function Sidebar({
-  onOpenAccounts,
-  onAddProject,
-}: {
-  onOpenAccounts: () => void;
-  onAddProject: () => void;
-}) {
+export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
   const { state, dispatch } = useRentalState();
   const { sidebarTab, selectedRepoKey, rentals } = state;
   const { projects, remove } = useSavedProjects();
@@ -240,10 +234,6 @@ export function Sidebar({
       </div>
 
       <div className="flex flex-col gap-gutter-xs border-t border-light-outline-variant bg-light-surface-container-low p-gutter-md">
-        <Button variant="outline" pill={false} size="sm" className="w-full" onClick={onOpenAccounts}>
-          <UserCog size={16} aria-hidden />
-          Manage Accounts
-        </Button>
         <Button variant="dark" pill={false} size="sm" className="w-full" onClick={onAddProject}>
           <FolderPlus size={16} aria-hidden />
           Add project
