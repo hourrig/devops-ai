@@ -1,5 +1,7 @@
 use crate::project_kind::Ide;
-use crate::rentals::{self, GithubRepoSelection, RentalDto, RentalStatus, RentalsState};
+use crate::rentals::{
+    self, GithubRepoSelection, LocalProjectSelection, RentalDto, RentalStatus, RentalsState,
+};
 use crate::toolchain::{self, ToolRequirement};
 use tauri::{AppHandle, State};
 
@@ -12,6 +14,7 @@ pub async fn start_rental(
     vm_username: String,
     vm_password: String,
     github_repo: Option<GithubRepoSelection>,
+    local_project: Option<LocalProjectSelection>,
     ides: Vec<Ide>,
     tools: Vec<ToolRequirement>,
 ) -> Result<RentalDto, String> {
@@ -24,6 +27,7 @@ pub async fn start_rental(
         project_name,
         vm_username.clone(),
         github_repo,
+        local_project,
     );
     let dto = record.to_dto();
 

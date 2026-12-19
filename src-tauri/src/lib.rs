@@ -5,6 +5,7 @@ mod github;
 mod project_kind;
 mod rentals;
 mod ssh;
+mod sync;
 mod toolchain;
 
 use commands::accounts::{
@@ -13,6 +14,9 @@ use commands::accounts::{
 use commands::github::{
     delete_github_account, detect_github_project, get_github_link_status, link_github_account,
     list_github_accounts, list_github_repos,
+};
+use commands::projects::{
+    detect_local_project, preview_local_sync_back, sync_local_project_back,
 };
 use commands::rentals::{
     get_provisioning_log, get_rental, get_rental_actual_cost, list_instance_types, list_rentals,
@@ -61,6 +65,9 @@ pub fn run() {
             delete_github_account,
             list_github_repos,
             detect_github_project,
+            detect_local_project,
+            preview_local_sync_back,
+            sync_local_project_back,
             open_ssh_terminal,
             write_terminal,
             resize_terminal,

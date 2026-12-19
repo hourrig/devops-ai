@@ -3,6 +3,7 @@ use crate::aws;
 use crate::github;
 use crate::project_kind::Ide;
 use crate::ssh;
+use crate::sync;
 use crate::toolchain::ToolRequirement;
 use aws_sdk_ec2::Client as Ec2Client;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,14 @@ pub struct GithubRepoSelection {
     pub full_name: String,
     pub clone_url: String,
     pub default_branch: String,
+}
+
+/// A folder on the user's machine, copied to the VM instead of cloning a repo.
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalProjectSelection {
+    pub path: String,
+    pub name: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -49,6 +58,8 @@ pub struct RentalRecord {
     pub machine_profile: String,
     pub project_name: String,
     pub github_repo: Option<GithubRepoSelection>,
+    #[serde(default)]
+    pub local_project: Option<LocalProjectSelection>,
     pub vm_username: String,
     pub ec2_instance_id: Option<String>,
     pub security_group_id: Option<String>,
@@ -90,6 +101,7 @@ pub struct RentalDto {
     pub machine_profile: String,
     pub project_name: String,
     pub github_repo: Option<GithubRepoSelection>,
+    pub local_project: Option<LocalProjectSelection>,
     pub launched_at: Option<String>,
     pub hourly_rate_usd: Option<f64>,
     pub rate_source: Option<String>,
@@ -118,6 +130,7 @@ impl RentalRecord {
             machine_profile: self.machine_profile.clone(),
             project_name: self.project_name.clone(),
             github_repo: self.github_repo.clone(),
+            local_project: self.local_project.clone(),
             launched_at: self.launched_at.clone(),
             hourly_rate_usd: self.hourly_rate_usd,
             rate_source: self.rate_source.clone(),
@@ -295,6 +308,7 @@ pub fn new_record(
     project_name: String,
     vm_username: String,
     github_repo: Option<GithubRepoSelection>,
+    local_project: Option<LocalProjectSelection>,
 ) -> RentalRecord {
     RentalRecord {
         id,
@@ -303,6 +317,7 @@ pub fn new_record(
         machine_profile,
         project_name,
         github_repo,
+        local_project,
         vm_username,
         ec2_instance_id: None,
         security_group_id: None,
@@ -629,6 +644,22 @@ pub async fn provision(
         return;
     }
 
+    if let Some(project) = get_record(&app, &id).await.and_then(|r| r.local_project) {
+        if let Err(e) = sync::copy_up(&app, &id, &public_ip, &vm_username, &project).await {
+            cleanup_and_fail(
+                &app,
+                &ec2,
+                &id,
+                Some(&instance_id),
+                Some(&security_group_id),
+                Some(&key_pair_name),
+                e,
+            )
+            .await;
+            return;
+        }
+    }
+
     if let Err(e) = aws::instance::wait_for_port_open(
         &public_ip,
         aws::network::NOVNC_PORT as u16,
@@ -841,6 +872,7 @@ mod tests {
             "standard".into(),
             "proj".into(),
             "dev".into(),
+            None,
             None,
         );
         r.status = status;
