@@ -14,9 +14,9 @@ import { cx } from "../ui/cx";
 // rental starts.
 export function ToolchainPicker() {
   const { state, dispatch } = useRentalState();
-  const { selectedGithubRepo, projectKind, selectedTools } = state;
+  const { selectedGithubRepo, selectedLocalProject, projectKind, selectedTools } = state;
 
-  const hasProject = selectedGithubRepo !== null;
+  const hasProject = selectedGithubRepo !== null || selectedLocalProject !== null;
   const addable = Object.keys(TOOL_LABELS).filter(
     (tool) => !selectedTools.some((t) => t.tool === tool),
   );

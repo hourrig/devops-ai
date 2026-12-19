@@ -22,6 +22,7 @@ export class AwsRentalService implements RentalService {
       vmUsername: req.vmUsername,
       vmPassword: req.vmPassword,
       githubRepo: req.githubRepo,
+      localProject: req.localProject,
       ides: req.ides,
       tools: req.tools,
     });

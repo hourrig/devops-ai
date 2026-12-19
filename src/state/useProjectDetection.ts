@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { detectGithubProject } from "../lib/github";
+import { detectLocalProject } from "../lib/localProject";
 import { useRentalState } from "./RentalContext";
 
 // Detects the selected repo's type and toolchain, feeding both the IDE and
@@ -8,16 +9,25 @@ import { useRentalState } from "./RentalContext";
 // detection result (re-selected from the sidebar) is not fetched again.
 export function useProjectDetection() {
   const { state, dispatch } = useRentalState();
-  const { selectedGithubRepo, projectKind } = state;
+  const { selectedGithubRepo, selectedLocalProject, projectKind } = state;
   const detectedRef = useRef(projectKind !== null);
   detectedRef.current = projectKind !== null;
 
   useEffect(() => {
-    if (!selectedGithubRepo || detectedRef.current) return;
+    if (detectedRef.current) return;
+    const detect = selectedGithubRepo
+      ? detectGithubProject(
+          selectedGithubRepo.accountId,
+          selectedGithubRepo.repo.fullName,
+          selectedGithubRepo.repo.defaultBranch,
+        )
+      : selectedLocalProject
+        ? detectLocalProject(selectedLocalProject.path)
+        : null;
+    if (!detect) return;
 
     let cancelled = false;
-    const { accountId, repo } = selectedGithubRepo;
-    detectGithubProject(accountId, repo.fullName, repo.defaultBranch)
+    detect
       .catch(() => ({ kind: "general" as const, tools: [] }))
       .then(({ kind, tools }) => {
         if (!cancelled) dispatch({ type: "PROJECT_DETECTED", kind, tools });
@@ -25,5 +35,5 @@ export function useProjectDetection() {
     return () => {
       cancelled = true;
     };
-  }, [selectedGithubRepo, dispatch]);
+  }, [selectedGithubRepo, selectedLocalProject, dispatch]);
 }

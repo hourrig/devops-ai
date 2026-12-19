@@ -19,7 +19,8 @@ export function RepoSetup({ onOpenAccounts }: { onOpenAccounts: () => void }) {
   const { state, dispatch, rentalService } = useRentalState();
   const [starting, setStarting] = useState(false);
   const selection = state.selectedGithubRepo;
-  if (!selection) return null;
+  const local = state.selectedLocalProject;
+  if (!selection && !local) return null;
 
   const hasVmCredentials = state.vmUsername.trim() !== "" && state.vmPassword !== "";
   const hasValidTools = state.selectedTools.every((t) => isValidToolVersion(t.version));
@@ -31,21 +32,24 @@ export function RepoSetup({ onOpenAccounts }: { onOpenAccounts: () => void }) {
     !starting;
 
   async function handleStartRenting() {
-    if (!selection || !state.selectedAccountId || !state.selectedMachineProfileId) return;
+    if (!state.selectedAccountId || !state.selectedMachineProfileId) return;
 
     const request: CreateRentalRequest = {
       accountId: state.selectedAccountId,
       machineProfile: state.selectedMachineProfileId,
-      projectName: selection.repo.name,
+      projectName: selection ? selection.repo.name : local!.name,
       vmUsername: state.vmUsername,
       vmPassword: state.vmPassword,
-      githubRepo: {
-        githubAccountId: selection.accountId,
-        repoName: selection.repo.name,
-        fullName: selection.repo.fullName,
-        cloneUrl: selection.repo.cloneUrl,
-        defaultBranch: selection.repo.defaultBranch,
-      },
+      githubRepo: selection
+        ? {
+            githubAccountId: selection.accountId,
+            repoName: selection.repo.name,
+            fullName: selection.repo.fullName,
+            cloneUrl: selection.repo.cloneUrl,
+            defaultBranch: selection.repo.defaultBranch,
+          }
+        : undefined,
+      localProject: local ?? undefined,
       ides: state.selectedIdes,
       tools: state.selectedTools,
     };
@@ -71,14 +75,16 @@ export function RepoSetup({ onOpenAccounts }: { onOpenAccounts: () => void }) {
       <div className="flex max-w-3xl flex-col gap-gutter-lg">
         <div className="flex flex-col gap-gutter-xs border-b border-light-outline-variant pb-gutter-md">
           <div className="flex items-center gap-gutter-sm">
-            <h1 className="text-headline-lg">{selection.repo.fullName}</h1>
+            <h1 className="text-headline-lg">{selection ? selection.repo.fullName : local!.name}</h1>
             <Badge>
-              GitHub · {selection.repo.private ? "Private" : "Public"}
+              {selection ? `GitHub · ${selection.repo.private ? "Private" : "Public"}` : "Local folder"}
               {kindLabel ? ` · ${kindLabel}` : ""}
             </Badge>
           </div>
           <p className="text-body-sm text-light-on-surface-variant">
-            Configure your remote VM environment and connect over encrypted VNC.
+            {local
+              ? `Your folder (${local.path}) is copied to the VM when you start renting.`
+              : "Configure your remote VM environment and connect over encrypted VNC."}
           </p>
         </div>
 

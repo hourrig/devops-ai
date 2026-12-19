@@ -21,7 +21,7 @@ export function WorkspaceScreen({ onOpenAccounts }: { onOpenAccounts: () => void
   const selectedRental = rentalForKey(state.rentals, state.selectedRepoKey);
   const showSetup =
     !selectedRental &&
-    state.selectedGithubRepo !== null &&
+    (state.selectedGithubRepo !== null || state.selectedLocalProject !== null) &&
     state.selectedRepoKey !== null;
 
   return (

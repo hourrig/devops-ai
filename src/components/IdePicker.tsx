@@ -8,7 +8,7 @@ const ALL_IDES: Ide[] = ["vscode", "androidStudio"];
 // useProjectDetection); the user can override the choice before starting.
 export function IdePicker() {
   const { state, dispatch } = useRentalState();
-  const { selectedGithubRepo, projectKind, selectedIdes } = state;
+  const { selectedGithubRepo, selectedLocalProject, projectKind, selectedIdes } = state;
 
   function toggle(ide: Ide, checked: boolean) {
     const ides = checked
@@ -17,7 +17,7 @@ export function IdePicker() {
     dispatch({ type: "IDES_CHANGED", ides });
   }
 
-  const hasProject = selectedGithubRepo !== null;
+  const hasProject = selectedGithubRepo !== null || selectedLocalProject !== null;
   const recommended = projectKind ? recommendedIdes(projectKind) : [];
 
   return (
