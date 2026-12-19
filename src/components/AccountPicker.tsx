@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { listCloudAccounts } from "../lib/accounts";
+import { CLOUD_ACCOUNTS_CHANGED } from "../lib/events";
 import type { CloudAccount } from "../types/account";
 import { useRentalState } from "../state/RentalContext";
 import { Button } from "../ui/Button";
@@ -13,22 +14,27 @@ export function AccountPicker({ onManageAccounts }: { onManageAccounts: () => vo
 
   useEffect(() => {
     let cancelled = false;
-    listCloudAccounts()
-      .then((list) => {
-        if (cancelled) return;
-        setAccounts(list);
-        if (!state.selectedAccountId && list.length > 0) {
-          dispatch({ type: "ACCOUNT_SELECTED", accountId: list[0].id });
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const load = () =>
+      listCloudAccounts()
+        .then((list) => {
+          if (cancelled) return;
+          setAccounts(list);
+          const stillThere = list.some((a) => a.id === state.selectedAccountId);
+          if (!stillThere && list.length > 0) {
+            dispatch({ type: "ACCOUNT_SELECTED", accountId: list[0].id });
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    void load();
+    window.addEventListener(CLOUD_ACCOUNTS_CHANGED, load);
     return () => {
       cancelled = true;
+      window.removeEventListener(CLOUD_ACCOUNTS_CHANGED, load);
     };
-    // Only fetch once on mount; re-selecting an account is a user action, not
-    // something this effect should react to.
+    // Re-selecting an account is a user action, not something this effect
+    // should react to; it only reloads on mount and when Settings changes accounts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

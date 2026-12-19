@@ -5,6 +5,7 @@ import {
   listGithubAccounts,
   listGithubRepos,
 } from "../lib/github";
+import { GITHUB_ACCOUNTS_CHANGED } from "../lib/events";
 import { matchesQuery } from "../lib/repoFilter";
 import {
   isLive,
@@ -59,6 +60,21 @@ export function Sidebar({ onOpenAccounts }: { onOpenAccounts: () => void }) {
     // Only fetch once on mount; linking/unlinking refreshes explicitly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const onChanged = () => {
+      refreshAccounts()
+        .then((list) => {
+          if (!list.some((a) => a.id === githubAccountId)) {
+            dispatch({ type: "GITHUB_ACCOUNT_SELECTED", accountId: list[0]?.id ?? null });
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener(GITHUB_ACCOUNTS_CHANGED, onChanged);
+    return () => window.removeEventListener(GITHUB_ACCOUNTS_CHANGED, onChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [githubAccountId]);
 
   useEffect(() => {
     if (!githubAccountId) {
