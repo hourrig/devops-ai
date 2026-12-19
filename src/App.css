@@ -183,33 +183,6 @@ body {
   pointer-events: none;
 }
 
-.confirm-dialog-overlay {
-  position: fixed;
-  inset: 0;
-  /* Above the desktop panel (z-index 10 when expanded) and the positioned
-     VNC canvas, which would otherwise swallow clicks on the dialog. */
-  z-index: 100;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.confirm-dialog {
-  background: var(--dialog-bg, #fff);
-  color: #111;
-  border-radius: 8px;
-  padding: 1.5rem;
-  max-width: 320px;
-}
-
-.confirm-dialog__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.75rem;
-  margin-top: 1rem;
-}
-
 .account-picker {
   margin-bottom: 1.5rem;
 }

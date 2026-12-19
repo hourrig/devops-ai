@@ -1,27 +1,39 @@
+import { TriangleAlert } from "lucide-react";
+import { Button } from "../ui/Button";
+import { Modal } from "../ui/Modal";
+
 export function ConfirmDialog({
+  title = "Are you sure?",
   message,
   confirmLabel,
   onConfirm,
   onCancel,
 }: {
+  title?: string;
   message: string;
   confirmLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   return (
-    <div className="confirm-dialog-overlay" role="presentation">
-      <div className="confirm-dialog" role="dialog" aria-modal="true">
-        <p>{message}</p>
-        <div className="confirm-dialog__actions">
-          <button type="button" onClick={onCancel}>
+    <Modal
+      alert
+      size="md"
+      title={title}
+      icon={<TriangleAlert size={20} aria-hidden />}
+      onClose={onCancel}
+      footer={
+        <>
+          <Button variant="ghost" size="sm" onClick={onCancel}>
             Cancel
-          </button>
-          <button type="button" className="confirm-dialog__confirm" onClick={onConfirm}>
+          </Button>
+          <Button variant="danger" onClick={onConfirm}>
             {confirmLabel}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      <p className="text-body-md text-light-on-surface-variant">{message}</p>
+    </Modal>
   );
 }
