@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import { Button } from "../ui/Button";
 import { closeTerminal, onTerminalData, openSshTerminal, resizeTerminal, writeTerminal } from "../lib/terminal";
 
 // On-demand only — mounted the first time the Terminal tab is opened. Each open() call gets its own SSH PTY session on the
@@ -70,17 +71,17 @@ export function TerminalPanel({ rentalId, onClose }: { rentalId: string; onClose
   }, [rentalId]);
 
   return (
-    <div className="remote-panel remote-panel--terminal">
-      <div className="remote-panel__toolbar">
-        <span>Terminal</span>
-        <button type="button" onClick={onClose}>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-light-outline-variant bg-terminal-bg">
+      <div className="flex items-center justify-between border-b border-dark-outline-variant bg-dark-surface-container-low px-gutter-md py-gutter-xs">
+        <span className="font-mono text-mono-sm text-terminal-ink">Terminal</span>
+        <Button variant="dark" size="sm" pill={false} className="bg-dark-surface-container" onClick={onClose}>
           Close
-        </button>
+        </Button>
       </div>
       {error ? (
-        <p className="validation-error">{error}</p>
+        <p className="p-gutter-md font-mono text-mono-sm text-error-container">{error}</p>
       ) : (
-        <div ref={containerRef} className="remote-panel__terminal-canvas" />
+        <div ref={containerRef} className="min-h-0 w-full flex-1 overflow-hidden bg-black p-1" />
       )}
     </div>
   );

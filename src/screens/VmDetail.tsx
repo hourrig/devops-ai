@@ -8,6 +8,10 @@ import { ProvisioningLogPanel } from "../components/ProvisioningLogPanel";
 import { RentalTimer } from "../components/RentalTimer";
 import { RentalActualCost, RentalCostEstimate } from "../components/RentalCost";
 import { StopRentingButton } from "../components/StopRentingButton";
+import { Badge, type Tone } from "../ui/Badge";
+import { Button } from "../ui/Button";
+import { ProviderLogo } from "../ui/ProviderLogo";
+import { UnderlineTabs } from "../ui/Tabs";
 import { RentalStatus, type Rental } from "../types/rental";
 
 type Tab = "progress" | "desktop" | "terminal";
@@ -17,6 +21,20 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "desktop", label: "Desktop" },
   { id: "terminal", label: "Terminal" },
 ];
+
+function statusBadge(status: RentalStatus): { label: string; tone: Tone } {
+  switch (status) {
+    case RentalStatus.READY:
+    case RentalStatus.RUNNING:
+      return { label: "VNC Connected", tone: "success" };
+    case RentalStatus.FAILED:
+      return { label: "Failed", tone: "error" };
+    case RentalStatus.STOPPING:
+      return { label: "Stopping", tone: "warning" };
+    default:
+      return { label: "Provisioning", tone: "warning" };
+  }
+}
 
 // One instance per rental, all kept mounted by WorkspaceScreen (the unselected
 // ones just hidden) so a VM's VNC and SSH sessions stay connected while the
@@ -46,69 +64,85 @@ export function VmDetail({ rental, visible }: { rental: Rental; visible: boolean
     setTab("progress");
   }
 
-  return (
-    <section className="vm-detail" hidden={!visible}>
-      <header className="vm-detail__header">
-        <div>
-          <h1>{rental.githubRepo?.fullName ?? rental.projectName}</h1>
-          <p>
-            AWS EC2 · {rental.machineProfile}
-            {rental.status === RentalStatus.RUNNING && (
-              <span className="rental-badge"> ● RENTING</span>
-            )}
-            {rental.startedAt && (
-              <>
-                {" · "}
-                <RentalTimer since={rental.startedAt} />
-              </>
-            )}
-          </p>
-          <p className="vm-detail__cost">
-            <RentalCostEstimate rental={rental} />
-            {rental.launchedAt && <RentalActualCost rental={rental} />}
-          </p>
-        </div>
-        {rental.status !== RentalStatus.FAILED && <StopRentingButton rentalId={rental.id} />}
-      </header>
+  const badge = statusBadge(rental.status);
+  const conn = rental.connection;
 
-      <div className="vm-tabs" role="tablist">
-        {TABS.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={tab === id ? "vm-tabs__tab active" : "vm-tabs__tab"}
-            disabled={id !== "progress" && !live}
-            onClick={() => selectTab(id)}
-          >
-            {label}
-          </button>
-        ))}
+  return (
+    <section className="flex min-h-0 flex-1 flex-col gap-gutter-md" hidden={!visible}>
+      <div className="flex flex-none flex-wrap items-center justify-between gap-gutter-md rounded-lg border border-light-outline-variant bg-light-surface-container-lowest p-gutter-md">
+        <div className="flex items-center gap-gutter-md">
+          <ProviderLogo provider="aws" size="lg" />
+          <div>
+            <div className="flex items-center gap-gutter-sm">
+              <h1 className="text-title-lg">{rental.githubRepo?.fullName ?? rental.projectName}</h1>
+              <Badge tone={badge.tone}>{badge.label}</Badge>
+            </div>
+            <p className="font-mono text-mono-sm tabular-nums text-light-on-surface-variant">
+              {rental.machineProfile}
+              {conn && ` · vnc://${conn.publicIp}:${conn.vncPort}`}
+              {rental.startedAt && (
+                <>
+                  {" · "}
+                  <RentalTimer since={rental.startedAt} />
+                </>
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-gutter-sm">
+          <div className="rounded border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-xs text-right">
+            <span className="block text-label-sm text-light-on-surface-variant">Session cost</span>
+            <span className="font-mono text-mono-md">
+              <RentalCostEstimate rental={rental} />
+              {!rental.launchedAt && "—"}
+            </span>
+          </div>
+          {rental.status !== RentalStatus.FAILED && <StopRentingButton rentalId={rental.id} />}
+        </div>
       </div>
 
-      <div className="vm-detail__pane vm-detail__pane--scroll" hidden={tab !== "progress"}>
+      <div className="flex flex-none items-center justify-between border-b border-light-outline-variant">
+        <UnderlineTabs
+          label="Rental view"
+          items={TABS.map((t) => ({ ...t, disabled: t.id !== "progress" && !live }))}
+          value={tab}
+          onChange={selectTab}
+        />
+        {rental.launchedAt && (
+          <div className="pb-gutter-sm">
+            <RentalActualCost rental={rental} />
+          </div>
+        )}
+      </div>
+
+      <div
+        className="min-h-0 flex-1 flex-col gap-gutter-md overflow-y-auto rounded-lg border border-light-outline-variant bg-light-surface-container-lowest p-gutter-lg"
+        style={{ display: tab === "progress" ? "flex" : "none" }}
+      >
         <RentalStateChecklist status={rental.status} rentalId={rental.id} />
         {rental.status === RentalStatus.FAILED && (
           <>
-            {rental.error && <p className="validation-error">{rental.error}</p>}
-            <button
-              type="button"
-              onClick={() => dispatch({ type: "RENTAL_REMOVED", rentalId: rental.id })}
-            >
-              Dismiss
-            </button>
+            {rental.error && <p className="text-body-sm text-error">{rental.error}</p>}
+            <div>
+              <Button
+                size="sm"
+                onClick={() => dispatch({ type: "RENTAL_REMOVED", rentalId: rental.id })}
+              >
+                Dismiss
+              </Button>
+            </div>
           </>
         )}
-        <div className="vm-detail__actions">
-          <button type="button" onClick={() => setLogsOpen((v) => !v)}>
+        <div>
+          <Button size="sm" pill={false} onClick={() => setLogsOpen((v) => !v)}>
             {logsOpen ? "Hide Logs" : "View Logs"}
-          </button>
+          </Button>
         </div>
         {logsOpen && <ProvisioningLogPanel rentalId={rental.id} onClose={() => setLogsOpen(false)} />}
       </div>
 
-      <div className="vm-detail__pane" hidden={tab !== "desktop"}>
+      <div className="min-h-0 flex-1 flex-col" style={{ display: tab === "desktop" ? "flex" : "none" }}>
         <RemoteDesktopPanel
           rental={rental}
           expanded={desktopExpanded}
@@ -116,7 +150,7 @@ export function VmDetail({ rental, visible }: { rental: Rental; visible: boolean
         />
       </div>
 
-      <div className="vm-detail__pane" hidden={tab !== "terminal"}>
+      <div className="min-h-0 flex-1 flex-col" style={{ display: tab === "terminal" ? "flex" : "none" }}>
         {terminalOpened && <TerminalPanel rentalId={rental.id} onClose={closeTerminal} />}
       </div>
     </section>

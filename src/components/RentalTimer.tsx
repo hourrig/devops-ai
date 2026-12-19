@@ -11,5 +11,5 @@ export function RentalTimer({ since }: { since: string }) {
     return () => clearInterval(interval);
   }, [since]);
 
-  return <span className="rental-timer">Rental time: {formatElapsed(elapsedMs)}</span>;
+  return <span className="tabular-nums">{formatElapsed(elapsedMs)}</span>;
 }

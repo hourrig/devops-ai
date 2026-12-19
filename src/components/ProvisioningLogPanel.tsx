@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Button } from "../ui/Button";
 import { getProvisioningLog, onProvisioningLog } from "../lib/provisioning";
 
 // On-demand only — mounted while `open`, unmounted (and unsubscribed) when
@@ -34,14 +35,14 @@ export function ProvisioningLogPanel({ rentalId, onClose }: { rentalId: string; 
   }, [lines]);
 
   return (
-    <div className="provisioning-log-panel">
-      <div className="provisioning-log-panel__toolbar">
-        <span>Provisioning logs</span>
-        <button type="button" onClick={onClose}>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded border border-light-outline-variant bg-terminal-bg">
+      <div className="flex items-center justify-between border-b border-dark-outline-variant bg-dark-surface-container-low px-gutter-md py-gutter-xs">
+        <span className="font-mono text-mono-sm text-terminal-ink">Provisioning logs</span>
+        <Button variant="dark" size="sm" pill={false} className="bg-dark-surface-container" onClick={onClose}>
           Close
-        </button>
+        </Button>
       </div>
-      <pre className="provisioning-log-panel__body">
+      <pre className="m-0 max-h-96 min-h-48 flex-1 overflow-auto p-gutter-md font-mono text-mono-sm text-terminal-ink">
         {lines.join("\n")}
         <div ref={bottomRef} />
       </pre>

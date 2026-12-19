@@ -20,80 +20,11 @@ body {
   color: #d33;
 }
 
-.start-renting-button,
-.stop-renting-button {
-  font-size: 1rem;
-  padding: 0.6rem 1.4rem;
-  border-radius: 8px;
-  cursor: pointer;
-}
-
-.start-renting-button:disabled,
-.stop-renting-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.rental-badge {
-  color: #2a9d3f;
-  font-weight: 600;
-}
-
-.rental-checklist {
-  list-style: none;
-  padding: 0;
-  margin: 1rem 0;
-}
-
-.rental-checklist__item {
-  padding: 0.25rem 0;
-}
-
-.rental-checklist__item.is-pending {
-  opacity: 0.5;
-}
-
-.rental-checklist__item.is-error {
-  color: #d33;
-}
-
-.rental-checklist__marker {
-  display: inline-block;
-  width: 1.5rem;
-}
-
 .remote-panel {
   border: 1px dashed var(--border-color, #8883);
   border-radius: 8px;
   padding: 0.75rem;
   min-height: 120px;
-}
-
-/* Desktop and terminal fill whatever the tab pane has left; the viewer
-   inside (noVNC / xterm) then fits itself to that box. */
-.remote-panel--desktop,
-.remote-panel--terminal {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  flex: 1;
-  min-height: 0;
-  box-sizing: border-box;
-}
-
-.remote-panel--expanded {
-  position: fixed;
-  inset: 0;
-  z-index: 10;
-  background: #111;
-  border-radius: 0;
-  padding: 0.75rem;
-}
-
-.remote-panel__toolbar {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
 }
 
 .remote-panel__screen {
@@ -105,42 +36,12 @@ body {
   overflow: hidden;
 }
 
-.remote-panel__terminal-canvas {
-  flex: 1;
-  width: 100%;
-  min-height: 0;
-  box-sizing: border-box;
-  padding: 4px;
-  border-radius: 8px;
-  background: #000;
-  overflow: hidden;
-}
-
 /* noVNC scales the framebuffer itself (scaleViewport) to fit this box and
    maps pointer coordinates accordingly — never size its canvas with CSS, or
    clicks land at the wrong remote position. */
 .remote-panel__screen-canvas {
   position: absolute;
   inset: 0;
-}
-
-.remote-panel__screen-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 1rem;
-  color: #aaa;
-  background: repeating-linear-gradient(
-    45deg,
-    #1c1c1c,
-    #1c1c1c 10px,
-    #202020 10px,
-    #202020 20px
-  );
-  pointer-events: none;
 }
 
 .accounts-screen {
@@ -183,85 +84,7 @@ body {
   font-size: 0.9rem;
 }
 
-/* The selected VM fills the pane; only the Progress tab scrolls. */
-.vm-detail {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
-.vm-detail__pane {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
-.vm-detail__pane--scroll {
-  overflow-y: auto;
-}
-
-.vm-detail__header {
-  display: flex;
-  flex: none;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 1rem;
-}
-
-.vm-detail__header h1,
-.repo-setup h1 {
-  margin: 0 0 0.25rem;
-  font-size: 1.4rem;
-}
-
-.vm-tabs {
-  display: flex;
-  flex: none;
-  gap: 0.25rem;
-  margin: 1rem 0 0.75rem;
-  border-bottom: 1px solid var(--border-color, #8883);
-}
-
-.vm-tabs__tab {
-  padding: 0.4rem 0.9rem;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
 .vm-tabs__tab.active {
   border-bottom-color: #3b82f6;
   font-weight: 600;
-}
-
-.vm-tabs__tab:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.vm-detail__actions {
-  margin: 0.75rem 0;
-}
-
-.vm-detail__cost {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1.25rem;
-  margin: 0.25rem 0 0;
-  font-size: 0.9rem;
-}
-
-.rental-cost__hint {
-  opacity: 0.7;
-}
-
-.rental-cost--compact {
-  margin-left: 0.4rem;
-  color: inherit;
-  opacity: 0.8;
 }

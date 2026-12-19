@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { useRentalState } from "../state/RentalContext";
+import { CircleStop } from "lucide-react";
+import { Button } from "../ui/Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 export function StopRentingButton({
   rentalId,
-  label = "STOP RENTING",
+  label = "Stop renting",
 }: {
   rentalId: string;
   label?: string;
@@ -30,14 +32,10 @@ export function StopRentingButton({
 
   return (
     <>
-      <button
-        type="button"
-        className="stop-renting-button"
-        disabled={stopping}
-        onClick={() => setConfirming(true)}
-      >
+      <Button variant="danger" disabled={stopping} onClick={() => setConfirming(true)}>
+        <CircleStop size={18} aria-hidden />
         {label}
-      </button>
+      </Button>
       {confirming && (
         <ConfirmDialog
           message="Stop renting? Your remote machine will be released."

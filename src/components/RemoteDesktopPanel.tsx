@@ -3,6 +3,9 @@ import RFB from "@novnc/novnc";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { useRentalState } from "../state/RentalContext";
 import { RentalStatus, type Rental } from "../types/rental";
+import { RefreshCw } from "lucide-react";
+import { Button } from "../ui/Button";
+import { cx } from "../ui/cx";
 import { StopRentingButton } from "./StopRentingButton";
 
 // X11 keysyms used to synthesize the VM-side paste chord.
@@ -148,21 +151,45 @@ export function RemoteDesktopPanel({
   }, [connection?.publicIp, connection?.vncPort, connection?.vncPassword, canConnect, reconnectKey]);
 
   return (
-    <div className={`remote-panel remote-panel--desktop${expanded ? " remote-panel--expanded" : ""}`}>
-      <div className="remote-panel__toolbar">
-        <button type="button" onClick={onToggleExpand}>
-          {expanded ? "Shrink" : "Full Screen"}
-        </button>
-        {canConnect && !connected && (
-          <button type="button" onClick={handleReconnect}>
-            Reconnect
-          </button>
-        )}
-        {expanded && <StopRentingButton rentalId={rental.id} label="Disconnect" />}
+    <div
+      className={cx(
+        "flex min-h-0 flex-1 flex-col overflow-hidden border border-light-outline-variant bg-terminal-bg",
+        expanded ? "fixed inset-0 z-10 rounded-none" : "rounded-lg",
+      )}
+    >
+      <div className="flex items-center justify-between border-b border-dark-outline-variant bg-dark-surface-container-low px-gutter-md py-gutter-xs">
+        <div className="flex items-center gap-gutter-sm font-mono text-mono-sm text-terminal-ink">
+          <span>{rental.githubRepo?.fullName ?? rental.projectName}</span>
+          <span className="rounded-sm bg-dark-surface-container px-gutter-xs py-0.5 text-dark-on-surface-variant">
+            {connected ? "VNC connected" : "VNC"}
+          </span>
+        </div>
+        <div className="flex items-center gap-gutter-sm">
+          <span className="font-mono text-mono-sm text-dark-on-surface-variant">
+            IP-locked SSH+VNC tunnel
+          </span>
+          {canConnect && !connected && (
+            <Button variant="dark" size="sm" pill={false} className="bg-dark-surface-container" onClick={handleReconnect}>
+              <RefreshCw size={14} aria-hidden />
+              Reconnect
+            </Button>
+          )}
+          <Button variant="dark" size="sm" pill={false} className="bg-dark-surface-container" onClick={onToggleExpand}>
+            {expanded ? "Shrink" : "Full Screen"}
+          </Button>
+          {expanded && <StopRentingButton rentalId={rental.id} label="Disconnect" />}
+        </div>
       </div>
-      <div className="remote-panel__screen">
-        <div ref={screenRef} className="remote-panel__screen-canvas" data-rental-id={rental.id} />
-        {!connected && <div className="remote-panel__screen-overlay">{statusMessage}</div>}
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-black">
+        {/* noVNC scales the framebuffer itself (scaleViewport) to fit this box and
+            maps pointer coordinates accordingly: never size its canvas with CSS,
+            or clicks land at the wrong remote position. */}
+        <div ref={screenRef} className="absolute inset-0" data-rental-id={rental.id} />
+        {!connected && (
+          <div className="absolute inset-0 flex items-center justify-center bg-terminal-bg p-gutter-md text-center font-mono text-mono-sm text-dark-on-surface-variant">
+            {statusMessage}
+          </div>
+        )}
       </div>
     </div>
   );

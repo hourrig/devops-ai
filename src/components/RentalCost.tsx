@@ -15,13 +15,13 @@ export function RentalCostEstimate({ rental, compact }: { rental: Rental; compac
 
   if (compact) {
     return (
-      <span className="rental-cost rental-cost--compact" title={ESTIMATE_NOTE}>
+      <span className="font-mono tabular-nums" title={ESTIMATE_NOTE}>
         ~{formatUsd(cost)}
       </span>
     );
   }
   return (
-    <span className="rental-cost" title={ESTIMATE_NOTE}>
+    <span className="font-mono tabular-nums" title={ESTIMATE_NOTE}>
       ~{formatUsd(cost)} so far · {formatUsd(rental.hourlyRateUsd!)}/hr
       {rental.rateSource === "fallback" && " (approx. rate)"}
     </span>
@@ -48,18 +48,25 @@ export function RentalActualCost({ rental }: { rental: Rental }) {
   }
 
   return (
-    <span className="rental-cost rental-cost--actual">
-      Actual (AWS):{" "}
-      {actual?.state === "available" ? (
-        <>
-          {formatUsd(actual.amountUsd)} through {actual.throughDate}
-        </>
-      ) : actual ? (
-        <span className="rental-cost__hint">{actual.reason}</span>
-      ) : (
-        "—"
-      )}{" "}
-      <button type="button" disabled={loading} onClick={refresh}>
+    <span className="inline-flex items-center gap-gutter-sm font-mono text-label-sm tabular-nums text-light-on-surface-variant">
+      <span>
+        Actual (AWS):{" "}
+        {actual?.state === "available" ? (
+          <>
+            {formatUsd(actual.amountUsd)} through {actual.throughDate}
+          </>
+        ) : actual ? (
+          <span>{actual.reason}</span>
+        ) : (
+          "—"
+        )}
+      </span>
+      <button
+        type="button"
+        disabled={loading}
+        onClick={refresh}
+        className="cursor-pointer rounded-sm border border-light-outline-variant bg-light-surface-container-lowest px-gutter-xs py-0.5 text-light-on-surface hover:bg-light-surface-container disabled:opacity-50"
+      >
         {loading ? "Checking…" : actual ? "Refresh" : "Check"}
       </button>
     </span>

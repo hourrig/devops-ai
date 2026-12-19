@@ -1,13 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Circle, CircleCheck, CircleX, LoaderCircle } from "lucide-react";
 import { getChecklistSteps } from "../lib/rentalChecklist";
 import { onProvisioningStep } from "../lib/provisioning";
 import { RentalStatus } from "../types/rental";
 
-const MARKERS: Record<string, string> = {
-  done: "✓",
-  current: "●",
-  pending: "○",
-  error: "✕",
+const STEP_STYLE: Record<string, { icon: ReactNode; text: string }> = {
+  done: { icon: <CircleCheck size={18} aria-hidden />, text: "text-success" },
+  current: { icon: <LoaderCircle size={18} className="animate-spin" aria-hidden />, text: "text-light-on-surface" },
+  pending: { icon: <Circle size={18} aria-hidden />, text: "text-light-on-surface-variant opacity-60" },
+  error: { icon: <CircleX size={18} aria-hidden />, text: "text-error" },
 };
 
 export function RentalStateChecklist({ status, rentalId }: { status: RentalStatus; rentalId: string }) {
@@ -27,11 +28,11 @@ export function RentalStateChecklist({ status, rentalId }: { status: RentalStatu
   const steps = getChecklistSteps(status, currentPhase);
 
   return (
-    <ul className="rental-checklist">
+    <ul className="m-0 flex list-none flex-col gap-gutter-sm p-0 text-body-md">
       {steps.map((step) => (
-        <li key={step.label} className={`rental-checklist__item is-${step.state}`}>
-          <span className="rental-checklist__marker">{MARKERS[step.state]}</span>
-          {step.label}
+        <li key={step.label} className={`flex items-center gap-gutter-sm ${STEP_STYLE[step.state].text}`}>
+          {STEP_STYLE[step.state].icon}
+          <span>{step.label}</span>
         </li>
       ))}
     </ul>
