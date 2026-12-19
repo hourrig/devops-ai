@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { useRentalState } from "../state/RentalContext";
 import type { InstanceTypeOption } from "../types/rental";
+import { Card } from "../ui/Card";
+import { cx } from "../ui/cx";
+import { PROVIDER_NAMES, ProviderLogo } from "../ui/ProviderLogo";
 
 function formatMemory(gib: number): string {
   return Number.isInteger(gib) ? `${gib}` : gib.toFixed(1);
@@ -57,26 +60,40 @@ export function MachineProfileCard() {
   }, [accountId, rentalService]);
 
   return (
-    <section className="machine-profile">
-      <h2>Machine</h2>
+    <Card title="Machine" aside="Billed per hour by your cloud provider">
       {!accountId ? (
-        <p className="machine-profile__hint">Select an account to see available machines.</p>
+        <p className="text-body-sm text-light-on-surface-variant">
+          Select an account to see available machines.
+        </p>
       ) : loading ? (
-        <p className="machine-profile__hint">Loading machines that can run the Android emulator…</p>
+        <p className="text-body-sm text-light-on-surface-variant">
+          Loading machines that can run the Android emulator…
+        </p>
       ) : error ? (
-        <p className="validation-error">Could not load machines: {error}</p>
+        <p className="text-body-sm text-error">Could not load machines: {error}</p>
       ) : (
-        <ul className="machine-profile__list" role="radiogroup" aria-label="Machine">
+        <div
+          role="radiogroup"
+          aria-label="Machine"
+          className="max-h-80 divide-y divide-light-outline-variant overflow-y-auto rounded border border-light-outline-variant"
+        >
           {options.map((option) => {
             const selected = option.instanceType === state.selectedMachineProfileId;
             return (
-              <li key={option.instanceType}>
-                <label
-                  className={`machine-profile__option${selected ? " machine-profile__option--selected" : ""}`}
-                >
+              <label
+                key={option.instanceType}
+                className={cx(
+                  "flex cursor-pointer items-center justify-between gap-gutter-md px-gutter-md py-gutter-sm transition-colors duration-100",
+                  selected
+                    ? "bg-light-primary-container/50"
+                    : "bg-light-surface-container-lowest hover:bg-light-surface-container-low",
+                )}
+              >
+                <div className="flex min-w-0 items-center gap-gutter-sm">
                   <input
                     type="radio"
                     name="machine-profile"
+                    className="accent-light-primary"
                     value={option.instanceType}
                     checked={selected}
                     onChange={() =>
@@ -86,16 +103,24 @@ export function MachineProfileCard() {
                       })
                     }
                   />
-                  <span className="machine-profile__type">{option.instanceType}</span>
+                  <ProviderLogo provider="aws" />
+                  <div className="flex flex-col">
+                    <span className="font-mono text-mono-md">{option.instanceType}</span>
+                    <span className="text-label-sm text-light-on-surface-variant">
+                      {PROVIDER_NAMES.aws}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-gutter-lg font-mono text-mono-sm tabular-nums">
                   <span>{option.vcpus} CPU</span>
                   <span>{formatMemory(option.memoryGib)} GB RAM</span>
-                  <span className="machine-profile__price">{formatPrice(option)}</span>
-                </label>
-              </li>
+                  <span className="min-w-20 text-right font-medium">{formatPrice(option)}</span>
+                </div>
+              </label>
             );
           })}
-        </ul>
+        </div>
       )}
-    </section>
+    </Card>
   );
 }

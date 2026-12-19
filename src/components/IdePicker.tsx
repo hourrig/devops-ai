@@ -1,5 +1,6 @@
 import { useRentalState } from "../state/RentalContext";
 import { IDE_LABELS, PROJECT_KIND_LABELS, recommendedIdes, type Ide } from "../types/project";
+import { Card } from "../ui/Card";
 
 const ALL_IDES: Ide[] = ["vscode", "androidStudio"];
 
@@ -20,28 +21,32 @@ export function IdePicker() {
   const recommended = projectKind ? recommendedIdes(projectKind) : [];
 
   return (
-    <section className="ide-picker">
-      <h2>IDE</h2>
-      {hasProject && (
-        <p className="ide-picker__detected">
-          {projectKind
+    <Card
+      title="IDE"
+      aside={
+        hasProject
+          ? projectKind
             ? `Detected: ${PROJECT_KIND_LABELS[projectKind]}`
-            : "Detecting project type…"}
-        </p>
-      )}
-      <div className="ide-picker__options">
+            : "Detecting project type…"
+          : undefined
+      }
+    >
+      <div className="flex flex-wrap items-center gap-gutter-md pt-gutter-xs">
         {ALL_IDES.map((ide) => (
-          <label key={ide}>
+          <label key={ide} className="inline-flex cursor-pointer items-center gap-gutter-xs">
             <input
               type="checkbox"
+              className="accent-light-primary"
               checked={selectedIdes.includes(ide)}
               onChange={(e) => toggle(ide, e.target.checked)}
-            />{" "}
-            {IDE_LABELS[ide]}
-            {recommended.includes(ide) && " (recommended)"}
+            />
+            <span className="text-body-md">
+              {IDE_LABELS[ide]}
+              {recommended.includes(ide) && " (recommended)"}
+            </span>
           </label>
         ))}
       </div>
-    </section>
+    </Card>
   );
 }

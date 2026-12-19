@@ -5,7 +5,13 @@ import { ToolchainPicker } from "../components/ToolchainPicker";
 import { AccountPicker } from "../components/AccountPicker";
 import { VmCredentialsForm } from "../components/VmCredentialsForm";
 import { useRentalState } from "../state/RentalContext";
-import { isValidToolVersion } from "../types/project";
+import { isValidToolVersion, PROJECT_KIND_LABELS } from "../types/project";
+import { Play } from "lucide-react";
+import { useMaxCap } from "../state/useMaxCap";
+import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
+import { Card } from "../ui/Card";
+import { cx } from "../ui/cx";
 import type { CreateRentalRequest } from "../types/rental";
 
 // Detail pane for a repo with no rental yet: configure and start one.
@@ -58,23 +64,85 @@ export function RepoSetup({ onOpenAccounts }: { onOpenAccounts: () => void }) {
     }
   }
 
+  const kindLabel = state.projectKind ? PROJECT_KIND_LABELS[state.projectKind] : null;
+
   return (
-    <section className="repo-setup">
-      <h1>{selection.repo.fullName}</h1>
-      <IdePicker />
-      <ToolchainPicker />
-      <AccountPicker onManageAccounts={onOpenAccounts} />
-      <MachineProfileCard />
-      <VmCredentialsForm />
-      {state.error && <p className="validation-error">{state.error}</p>}
-      <button
-        type="button"
-        className="start-renting-button"
-        disabled={!canStart}
-        onClick={handleStartRenting}
-      >
-        START RENTING
-      </button>
+    <section className="min-h-0 flex-1 overflow-y-auto">
+      <div className="flex max-w-3xl flex-col gap-gutter-lg">
+        <div className="flex flex-col gap-gutter-xs border-b border-light-outline-variant pb-gutter-md">
+          <div className="flex items-center gap-gutter-sm">
+            <h1 className="text-headline-lg">{selection.repo.fullName}</h1>
+            <Badge>
+              GitHub · {selection.repo.private ? "Private" : "Public"}
+              {kindLabel ? ` · ${kindLabel}` : ""}
+            </Badge>
+          </div>
+          <p className="text-body-sm text-light-on-surface-variant">
+            Configure your remote VM environment and connect over encrypted VNC.
+          </p>
+        </div>
+
+        <IdePicker />
+        <ToolchainPicker />
+        <AccountPicker onManageAccounts={onOpenAccounts} />
+        <MachineProfileCard />
+
+        <Card className="gap-gutter-md">
+          <div className="flex flex-wrap items-end justify-between gap-gutter-md">
+            <VmCredentialsForm />
+            <Button variant="primary" size="lg" disabled={!canStart} onClick={handleStartRenting}>
+              <Play size={18} aria-hidden />
+              {starting ? "Starting…" : "Start renting"}
+            </Button>
+          </div>
+          <MaxCapControl />
+          {state.error && <p className="text-body-sm text-error">{state.error}</p>}
+        </Card>
+      </div>
     </section>
+  );
+}
+
+// Killswitch setting (UI-only for now, see state/useMaxCap).
+function MaxCapControl() {
+  const [cap, setCap] = useMaxCap();
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-gutter-md border-t border-light-outline-variant pt-gutter-md">
+      <label className="inline-flex cursor-pointer items-center gap-gutter-sm">
+        <input
+          type="checkbox"
+          className="accent-light-primary"
+          checked={cap.enabled}
+          onChange={(e) => setCap({ ...cap, enabled: e.target.checked })}
+        />
+        <div className="flex flex-col">
+          <span className="text-label-md">Enable max cap expense (killswitch)</span>
+          <span className="text-body-sm text-light-on-surface-variant">
+            Warn you while working and auto-terminate the VM if rent reaches this limit.
+          </span>
+        </div>
+      </label>
+      <div className={cx("flex items-center gap-gutter-xs", !cap.enabled && "opacity-50")}>
+        <span className="text-label-md text-light-on-surface-variant">Max cap</span>
+        <div className="inline-flex items-center rounded border border-light-outline-variant bg-light-surface-container-low px-gutter-sm py-gutter-xs focus-within:border-light-on-surface">
+          <span className="mr-gutter-xs font-mono text-mono-sm text-light-on-surface-variant">$</span>
+          <input
+            type="number"
+            inputMode="decimal"
+            min={1}
+            step={1}
+            aria-label="Max cap expense in USD"
+            disabled={!cap.enabled}
+            value={cap.amountUsd}
+            onChange={(e) => {
+              const amount = Number(e.target.value);
+              if (Number.isFinite(amount) && amount >= 0) setCap({ ...cap, amountUsd: amount });
+            }}
+            className="w-20 border-0 bg-transparent p-0 font-mono text-mono-sm tabular-nums focus:outline-none"
+          />
+          <span className="ml-gutter-xs font-mono text-mono-sm text-light-on-surface-variant">USD</span>
+        </div>
+      </div>
+    </div>
   );
 }

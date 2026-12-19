@@ -1,4 +1,5 @@
 import { useRentalState } from "../state/RentalContext";
+import { Field, Input } from "../ui/Field";
 
 // Sets the Linux OS account (login + sudo password) Ansible creates on the
 // VM — not SSH auth, which is always keypair-only. Shown at rental start so
@@ -11,27 +12,27 @@ export function VmCredentialsForm() {
   }
 
   return (
-    <div className="vm-credentials-form">
-      <label>
-        VM username
-        <input
+    <div className="flex flex-wrap items-center gap-gutter-md">
+      <Field label="VM username">
+        <Input
           type="text"
+          className="w-40"
           value={state.vmUsername}
           onChange={(e) => update(e.target.value, state.vmPassword)}
           placeholder="e.g. dev"
           autoComplete="off"
         />
-      </label>
-      <label>
-        VM password
-        <input
+      </Field>
+      <Field label="VM password">
+        <Input
           type="password"
+          className="w-40"
           value={state.vmPassword}
           onChange={(e) => update(state.vmUsername, e.target.value)}
           placeholder="Login + sudo password"
           autoComplete="new-password"
         />
-      </label>
+      </Field>
     </div>
   );
 }

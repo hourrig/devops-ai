@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { listCloudAccounts } from "../lib/accounts";
 import type { CloudAccount } from "../types/account";
 import { useRentalState } from "../state/RentalContext";
+import { Button } from "../ui/Button";
+import { Card } from "../ui/Card";
+import { Select } from "../ui/Field";
 
 export function AccountPicker({ onManageAccounts }: { onManageAccounts: () => void }) {
   const { state, dispatch } = useRentalState();
@@ -32,18 +35,23 @@ export function AccountPicker({ onManageAccounts }: { onManageAccounts: () => vo
   if (loading) return null;
 
   return (
-    <section className="account-picker">
-      <h2>Account</h2>
+    <Card title="Account">
       {accounts.length === 0 ? (
-        <p className="account-picker__empty">
+        <p className="text-body-sm text-light-on-surface-variant">
           No AWS accounts yet.{" "}
-          <button type="button" onClick={onManageAccounts}>
+          <button
+            type="button"
+            className="cursor-pointer text-light-primary underline"
+            onClick={onManageAccounts}
+          >
             Add one
           </button>
         </p>
       ) : (
-        <div className="account-picker__row">
-          <select
+        <div className="flex flex-wrap items-center gap-gutter-sm">
+          <Select
+            aria-label="Cloud provider account"
+            className="min-w-[280px] px-gutter-md"
             value={state.selectedAccountId ?? ""}
             onChange={(e) => dispatch({ type: "ACCOUNT_SELECTED", accountId: e.target.value })}
           >
@@ -52,12 +60,12 @@ export function AccountPicker({ onManageAccounts }: { onManageAccounts: () => vo
                 {account.label} ({account.region})
               </option>
             ))}
-          </select>
-          <button type="button" onClick={onManageAccounts}>
+          </Select>
+          <Button size="sm" onClick={onManageAccounts}>
             Manage Accounts
-          </button>
+          </Button>
         </div>
       )}
-    </section>
+    </Card>
   );
 }
