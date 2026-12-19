@@ -7,6 +7,9 @@ import { TerminalPanel } from "../components/TerminalPanel";
 import { ProvisioningLogPanel } from "../components/ProvisioningLogPanel";
 import { RentalTimer } from "../components/RentalTimer";
 import { RentalActualCost, RentalCostEstimate } from "../components/RentalCost";
+import { SpendCapModal } from "../components/SpendCapModal";
+import { StopRentalModal } from "../components/StopRentalModal";
+import { useMaxCap } from "../state/useMaxCap";
 import { StopRentingButton } from "../components/StopRentingButton";
 import { Badge, type Tone } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -45,6 +48,9 @@ export function VmDetail({ rental, visible }: { rental: Rental; visible: boolean
   const [tab, setTab] = useState<Tab>(live ? "desktop" : "progress");
   const [logsOpen, setLogsOpen] = useState(false);
   const [desktopExpanded, setDesktopExpanded] = useState(false);
+  const [capOpen, setCapOpen] = useState(false);
+  const [stopOpen, setStopOpen] = useState(false);
+  const [cap] = useMaxCap();
   // The terminal opens an SSH session, so it is only mounted once asked for.
   const [terminalOpened, setTerminalOpened] = useState(false);
   const wasLive = useRef(live);
@@ -98,6 +104,18 @@ export function VmDetail({ rental, visible }: { rental: Rental; visible: boolean
               {!rental.launchedAt && "—"}
             </span>
           </div>
+          {live && (
+            <button
+              type="button"
+              onClick={() => setCapOpen(true)}
+              className="cursor-pointer rounded border border-warning/30 bg-warning-container px-gutter-md py-gutter-xs text-left text-on-warning-container transition-opacity hover:opacity-90"
+            >
+              <span className="block text-label-sm">Max cap killswitch</span>
+              <span className="font-mono text-mono-md tabular-nums">
+                {cap.enabled ? `$${cap.amountUsd.toFixed(2)} USD` : "Disabled"}
+              </span>
+            </button>
+          )}
           {rental.status !== RentalStatus.FAILED && <StopRentingButton rentalId={rental.id} />}
         </div>
       </div>
@@ -153,6 +171,17 @@ export function VmDetail({ rental, visible }: { rental: Rental; visible: boolean
       <div className="min-h-0 flex-1 flex-col" style={{ display: tab === "terminal" ? "flex" : "none" }}>
         {terminalOpened && <TerminalPanel rentalId={rental.id} onClose={closeTerminal} />}
       </div>
+      {capOpen && (
+        <SpendCapModal
+          rental={rental}
+          onClose={() => setCapOpen(false)}
+          onStopNow={() => {
+            setCapOpen(false);
+            setStopOpen(true);
+          }}
+        />
+      )}
+      {stopOpen && <StopRentalModal rental={rental} onClose={() => setStopOpen(false)} />}
     </section>
   );
 }
