@@ -1,7 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { FolderPlus, Lock, Monitor, Search, Trash2 } from "lucide-react";
-import { GITHUB_ACCOUNTS_CHANGED } from "../lib/events";
-import { listGithubAccounts } from "../lib/github";
 import { matchesQuery } from "../lib/repoFilter";
 import { projectKey, projectName } from "../lib/savedProjects";
 import {
@@ -13,14 +11,13 @@ import {
 import { useRentalState } from "../state/RentalContext";
 import { useSavedProjects } from "../state/useSavedProjects";
 import { RentalStatus, type Rental } from "../types/rental";
-import type { GithubAccount } from "../types/github";
 import { SOURCE_LABELS, type SavedProject } from "../types/savedProject";
 import { RentalCostEstimate } from "./RentalCost";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/cx";
-import { inputClass, Select } from "../ui/Field";
+import { inputClass } from "../ui/Field";
 import { SegmentedTabs, type TabItem } from "../ui/Tabs";
 
 function statusDot(rental: Rental): { label: string; dot: string } {
@@ -29,47 +26,18 @@ function statusDot(rental: Rental): { label: string; dot: string } {
   return { label: "Starting", dot: "bg-warning" };
 }
 
-// "all", "local", or "github:<account id>".
-type SourceFilter = string;
-
-function matchesSource(project: SavedProject, filter: SourceFilter): boolean {
-  if (filter === "all") return true;
-  if (filter === "local") return project.source === "local";
-  return project.source === "github" && filter === `github:${project.accountId}`;
-}
-
 export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
   const { state, dispatch } = useRentalState();
   const { sidebarTab, selectedRepoKey, rentals } = state;
   const { projects, remove } = useSavedProjects();
 
-  const [accounts, setAccounts] = useState<GithubAccount[]>([]);
-  const [filter, setFilter] = useState<SourceFilter>("all");
   const [query, setQuery] = useState("");
   const [pendingRemove, setPendingRemove] = useState<SavedProject | null>(null);
 
-  useEffect(() => {
-    const load = () =>
-      listGithubAccounts()
-        .then(setAccounts)
-        .catch(() => {});
-    void load();
-    window.addEventListener(GITHUB_ACCOUNTS_CHANGED, load);
-    return () => window.removeEventListener(GITHUB_ACCOUNTS_CHANGED, load);
-  }, []);
-
-  // A filter pointing at an unlinked account would hide everything.
-  const effectiveFilter =
-    filter.startsWith("github:") && !accounts.some((a) => `github:${a.id}` === filter)
-      ? "all"
-      : filter;
-
   const visibleProjects = useMemo(
     () =>
-      projects.filter(
-        (p) => matchesSource(p, effectiveFilter) && matchesQuery(query, projectName(p)),
-      ),
-    [projects, effectiveFilter, query],
+      projects.filter((p) => matchesQuery(query, projectName(p))),
+    [projects, query],
   );
 
   const visibleRentals = useMemo(
@@ -123,23 +91,6 @@ export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
           value={sidebarTab}
           onChange={(tab) => dispatch({ type: "SIDEBAR_TAB_CHANGED", tab })}
         />
-
-        {sidebarTab === "repos" && (
-          <Select
-            aria-label="Filter project source"
-            className="w-full font-sans text-body-sm"
-            value={effectiveFilter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            <option value="all">All sources</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={`github:${a.id}`}>
-                GitHub · @{a.login}
-              </option>
-            ))}
-            <option value="local">Local folders</option>
-          </Select>
-        )}
 
         <label className="relative flex items-center">
           <Search
