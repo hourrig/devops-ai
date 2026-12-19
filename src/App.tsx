@@ -2,7 +2,6 @@ import { useState } from "react";
 import { RentalProvider } from "./state/RentalContext";
 import { WorkspaceScreen } from "./screens/WorkspaceScreen";
 import { SettingsModal } from "./screens/SettingsModal";
-import "./App.css";
 
 function Router() {
   const [settingsOpen, setSettingsOpen] = useState(false);
