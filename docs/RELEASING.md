@@ -10,11 +10,17 @@ Releases are built by `.github/workflows/release.yml` when a version tag is push
    - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: the key's password. The current key has no password, so set this to an empty value.
 3. Keep a backup of the private key. If it is lost, installed apps can never verify another update and users must reinstall.
 
+## Branches
+
+`develop` holds in-progress work and `master` holds released code. Nobody pushes to either: feature branches (`feature/<name>`) are merged into `develop` with a pull request, and `develop` is merged into `master` with a pull request. Both PRs need the Frontend and Rust checks to pass, and `master` also needs one approval (repo admins can bypass the approval, through the pull request only). For a hotfix, branch from `master`, open a PR into `master`, then merge `master` back into `develop`.
+
 ## Cutting a release
 
-1. Bump the version to the same value in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`.
-2. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The workflow fails early if the tag and the three versions disagree. When it finishes, the release appears under Releases and running apps will be offered the update.
+1. On `develop`, bump the version to the same value in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, through a feature PR.
+2. Open a pull request from `develop` into `master` and merge it.
+3. `release-on-merge.yml` sees an unreleased version, creates the tag `v<version>` and calls `release.yml`, which builds macOS (Apple silicon and Intel), Windows and Linux (`.AppImage`, `.deb`). The release appears under Releases and running apps are offered the update. A merge to `master` without a version bump releases nothing.
+
+Pushing a `v*` tag by hand still runs `release.yml` directly. The workflow fails early if the tag and the three versions disagree.
 
 ## macOS signing
 

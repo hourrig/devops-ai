@@ -8,6 +8,8 @@ The goal: make a powerful remote Linux machine feel like a temporary extension o
 
 Built with Tauri 2 (Rust) + React 19 + TypeScript. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it fits together — in short, this app does *not* yet match the separate-Go-backend design in the original PRD; all AWS orchestration currently runs in-process inside the Rust layer. See [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md) for the full gap analysis.
 
+The `develop` branch has unreleased work. Download stable builds from [Releases](../../releases/latest).
+
 ## Requirements
 
 - **Ansible** (`ansible-core`) must be installed and `ansible-playbook` must be on your `PATH`. The app uses it to provision the remote machine. If it is missing, a rental fails up front, before any AWS resources are created.
