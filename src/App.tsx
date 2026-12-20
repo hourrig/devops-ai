@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { RentalProvider } from "./state/RentalContext";
 import { WorkspaceScreen } from "./screens/WorkspaceScreen";
+import { AnsibleSetupDialog } from "./components/AnsibleSetupDialog";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UpdateProvider } from "./state/UpdateContext";
 import { SettingsModal } from "./screens/SettingsModal";
@@ -24,6 +25,7 @@ function App() {
       <UpdateProvider>
         <Router />
         <UpdateDialog />
+        <AnsibleSetupDialog />
       </UpdateProvider>
     </RentalProvider>
   );

@@ -11,6 +11,7 @@ mod toolchain;
 use commands::accounts::{
     add_cloud_account, delete_cloud_account, list_cloud_accounts, AccountsFileLock,
 };
+use commands::ansible_setup::{check_ansible, install_ansible};
 use commands::github::{
     delete_github_account, detect_github_project, get_github_link_status, link_github_account,
     list_github_accounts, list_github_repos,
@@ -74,6 +75,8 @@ pub fn run() {
             write_terminal,
             resize_terminal,
             close_terminal,
+            check_ansible,
+            install_ansible,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

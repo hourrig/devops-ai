@@ -12,7 +12,9 @@ The `develop` branch has unreleased work. Download stable builds from [Releases]
 
 ## Requirements
 
-- **Ansible** (`ansible-core`) must be installed and `ansible-playbook` must be on your `PATH`. The app uses it to provision the remote machine. If it is missing, a rental fails up front, before any AWS resources are created.
+- **Ansible** (`ansible-core`) is used to provision the remote machine, and `ansible-playbook` must be runnable. The Linux `.deb` installs it as a package dependency. On every other install the app checks on launch and, if it is missing, offers an "Install for me" button (Homebrew on macOS; your package manager through a password prompt, or pipx, on Linux). Nothing is installed until you press it. Without Ansible a rental fails up front, before any AWS resources are created.
+
+  To install it yourself:
 
   ```bash
   brew install ansible        # macOS
