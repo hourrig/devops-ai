@@ -5,6 +5,8 @@
 - **Node.js** + **pnpm** (the project uses `pnpm-lock.yaml`; other package managers aren't tested)
 - **Rust toolchain** (stable, edition 2021) — install via [rustup](https://rustup.rs/)
 - **Tauri CLI system dependencies** for your OS (WebView runtime, build tools) — see the [Tauri prerequisites guide](https://tauri.app/start/prerequisites/)
+- **Ansible** (`ansible-core`) with `ansible-playbook` on your `PATH` — install via `brew install ansible` or `pipx install ansible-core`
+- **macOS or Linux** — these are the only supported platforms for now; Windows is not supported yet
 - **AWS account** with EC2/SSM/STS permissions if you want to actually run a rental end-to-end (the app validates and stores your own AWS access key/secret at runtime — no shared credentials are baked into the repo)
 
 ## Install
