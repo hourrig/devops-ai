@@ -3,10 +3,19 @@ name: Release
 # Publishing a version tag (for example v0.2.0) builds the app for macOS,
 # Windows and Linux, signs the update bundles and attaches them, together with
 # latest.json (what the in-app updater reads), to a GitHub release.
+#
+# It also runs as a reusable workflow, called by release-on-merge.yml with the
+# tag it just created for a version bump merged into master.
 on:
   push:
     tags:
       - "v*"
+  workflow_call:
+    inputs:
+      tag:
+        description: Existing tag to build and release, for example v0.2.0
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -16,9 +25,11 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - name: Tag matches the app version
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           version="${TAG#v}"
           conf=$(python3 -c "import json; print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
@@ -53,6 +64,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -110,7 +123,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_name }}
+          tagName: ${{ inputs.tag || github.ref_name }}
           releaseName: "Remote Dev Machine __VERSION__"
           releaseBody: "See the assets below to download this version."
           releaseDraft: false

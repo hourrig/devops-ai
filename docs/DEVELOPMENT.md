@@ -90,3 +90,7 @@ Full command reference: [`IPC_API_REFERENCE.md`](IPC_API_REFERENCE.md).
 - [`FRONTEND_GUIDE.md`](FRONTEND_GUIDE.md) — screens/components/state/services map
 - [`IPC_API_REFERENCE.md`](IPC_API_REFERENCE.md) — full Tauri command reference
 - [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) — what's built vs. still planned
+
+## Branches and pull requests
+
+Work on `feature/<name>` branches cut from `develop` and open a pull request into `develop`. `develop` and `master` are protected: no direct pushes, and the Frontend and Rust CI checks must pass. Releases go out by merging `develop` into `master` after a version bump, see [`RELEASING.md`](RELEASING.md).
