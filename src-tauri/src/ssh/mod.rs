@@ -1,4 +1,5 @@
 pub mod terminal;
+pub mod tunnel;
 
 use russh::keys::{decode_secret_key, PrivateKeyWithHashAlg};
 use std::path::PathBuf;
@@ -124,12 +125,49 @@ pub async fn connect(
     user: &str,
     private_key_pem: &str,
 ) -> Result<russh::client::Handle<AcceptAllHandler>, String> {
+    connect_with_config(
+        host,
+        user,
+        private_key_pem,
+        russh::client::Config {
+            inactivity_timeout: Some(Duration::from_secs(30)),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+/// A long-lived connection for port-forwarding tunnels: no inactivity
+/// timeout, and keepalives every 15 s so a quiet tunnel isn't dropped by NAT
+/// or the VM, and a dead one is noticed within about a minute.
+pub async fn connect_persistent(
+    host: &str,
+    user: &str,
+    private_key_pem: &str,
+) -> Result<russh::client::Handle<AcceptAllHandler>, String> {
+    connect_with_config(
+        host,
+        user,
+        private_key_pem,
+        russh::client::Config {
+            inactivity_timeout: None,
+            keepalive_interval: Some(Duration::from_secs(15)),
+            keepalive_max: 3,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+async fn connect_with_config(
+    host: &str,
+    user: &str,
+    private_key_pem: &str,
+    config: russh::client::Config,
+) -> Result<russh::client::Handle<AcceptAllHandler>, String> {
     let key = decode_secret_key(private_key_pem, None).map_err(|e| e.to_string())?;
 
-    let config = Arc::new(russh::client::Config {
-        inactivity_timeout: Some(Duration::from_secs(30)),
-        ..Default::default()
-    });
+    let config = Arc::new(config);
 
     // A blocked network path (security group, missing route) drops packets
     // silently rather than refusing the connection, so the underlying TCP
@@ -157,4 +195,40 @@ pub async fn connect(
             Err("SSH authentication was rejected".to_string())
         }
     }
+}
+
+/// Runs one command on the VM over a fresh SSH connection and returns its
+/// exit code and combined output. Used for small control actions (extend the
+/// shutdown timer, restart vLLM, read its logs), not for long-running work.
+pub async fn exec(
+    host: &str,
+    user: &str,
+    private_key_pem: &str,
+    command: &str,
+) -> Result<(u32, String), String> {
+    let handle = connect(host, user, private_key_pem).await?;
+    let mut channel = handle
+        .channel_open_session()
+        .await
+        .map_err(|e| format!("Could not open SSH channel: {e}"))?;
+    channel
+        .exec(true, command)
+        .await
+        .map_err(|e| format!("Could not run the command: {e}"))?;
+
+    let mut output = Vec::new();
+    let mut exit_code = None;
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            russh::ChannelMsg::Data { data } | russh::ChannelMsg::ExtendedData { data, .. } => {
+                output.extend_from_slice(&data);
+            }
+            russh::ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
+            _ => {}
+        }
+    }
+    Ok((
+        exit_code.unwrap_or(1),
+        String::from_utf8_lossy(&output).into_owned(),
+    ))
 }

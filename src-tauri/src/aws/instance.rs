@@ -1,7 +1,7 @@
 use aws_sdk_ec2::types::{
     BlockDeviceMapping, CpuOptionsRequest, EbsBlockDevice, InstanceNetworkInterfaceSpecification,
-    InstanceStateName, InstanceType, NestedVirtualizationSpecification, ResourceType, Tag,
-    TagSpecification, VolumeType,
+    InstanceStateName, InstanceType, NestedVirtualizationSpecification, ResourceType, ShutdownBehavior,
+    Tag, TagSpecification, VolumeType,
 };
 use aws_sdk_ec2::Client;
 use std::net::ToSocketAddrs;
@@ -12,6 +12,12 @@ use tokio::net::TcpStream;
 /// isn't enough once a cloned repo, its build artifacts, and any package
 /// manager caches land on the same disk.
 pub const ROOT_VOLUME_GB: i32 = 100;
+
+/// GPU machines boot the Deep Learning AMI, whose snapshot is large, and the
+/// vLLM environment plus model weights go on the same disk.
+pub const GPU_DEFAULT_VOLUME_GB: i32 = 200;
+pub const GPU_MIN_VOLUME_GB: i32 = 150;
+pub const GPU_MAX_VOLUME_GB: i32 = 1000;
 
 /// Rentals created before the instance-type picker stored the profile id
 /// `"standard"` instead of an EC2 instance type.
@@ -35,6 +41,10 @@ pub async fn launch_instance(
     root_volume_gb: i32,
     instance_type: &str,
     nested_virtualization: bool,
+    // GPU rentals: a shutdown from inside the VM (the auto-stop timer)
+    // terminates the instance instead of leaving it stopped and billing for
+    // its disk.
+    terminate_on_shutdown: bool,
     subnet_id: &str,
     security_group_id: &str,
     rental_id: &str,
@@ -109,6 +119,10 @@ pub async fn launch_instance(
                 .nested_virtualization(NestedVirtualizationSpecification::Enabled)
                 .build(),
         );
+    }
+
+    if terminate_on_shutdown {
+        request = request.instance_initiated_shutdown_behavior(ShutdownBehavior::Terminate);
     }
 
     let output = request

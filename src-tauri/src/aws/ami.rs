@@ -65,3 +65,55 @@ pub async fn resolve_ubuntu_ami(ec2: &Client) -> Result<(String, String), String
 
     Ok((image_id, root_device_name))
 }
+
+/// AWS's own account, which publishes the Deep Learning AMIs.
+const AMAZON_OWNER_ID: &str = "amazon";
+const DLAMI_NAME_FILTER: &str = "Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) *";
+
+pub struct GpuAmi {
+    pub image_id: String,
+    pub root_device_name: String,
+    /// Smallest root volume the image's snapshot allows.
+    pub min_volume_gb: i32,
+}
+
+/// Resolves the newest Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu
+/// 22.04) for the client's region, the same `DescribeImages` way as the stock
+/// Ubuntu lookup. It ships the NVIDIA driver and CUDA, so vLLM needs only its
+/// own Python environment on top.
+pub async fn resolve_gpu_ami(ec2: &Client) -> Result<GpuAmi, String> {
+    let output = ec2
+        .describe_images()
+        .owners(AMAZON_OWNER_ID)
+        .filters(Filter::builder().name("name").values(DLAMI_NAME_FILTER).build())
+        .filters(Filter::builder().name("state").values("available").build())
+        .filters(Filter::builder().name("architecture").values("x86_64").build())
+        .send()
+        .await
+        .map_err(|e| format!("Could not resolve the GPU AMI: {e:?}"))?;
+
+    let image = output
+        .images()
+        .iter()
+        .max_by_key(|i| i.creation_date().unwrap_or("").to_string())
+        .ok_or_else(|| {
+            "No Deep Learning Base GPU AMI (Ubuntu 22.04) found in this region".to_string()
+        })?;
+    let root_device_name = image.root_device_name().unwrap_or("/dev/sda1").to_string();
+    let min_volume_gb = image
+        .block_device_mappings()
+        .iter()
+        .find(|m| m.device_name() == Some(root_device_name.as_str()))
+        .and_then(|m| m.ebs())
+        .and_then(|e| e.volume_size())
+        .unwrap_or(0);
+
+    Ok(GpuAmi {
+        image_id: image
+            .image_id()
+            .ok_or_else(|| "Resolved GPU AMI has no image id".to_string())?
+            .to_string(),
+        root_device_name,
+        min_volume_gb,
+    })
+}

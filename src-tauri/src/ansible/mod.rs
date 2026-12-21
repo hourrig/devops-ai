@@ -16,6 +16,19 @@ pub struct CloneSpec {
     pub dir_name: String,
 }
 
+/// What a GPU rental adds to the playbook: a vLLM server on the VM's
+/// localhost, a desktop reachable only through the SSH tunnel, and a timer
+/// that shuts the VM down at the time limit.
+pub struct GpuProvision {
+    /// Hugging Face model id, already checked by `vllm::validate_model`.
+    pub model: String,
+    /// For gated models. Passed to Ansible in a private vars file, never in
+    /// the playbook text (which is logged).
+    pub hf_token: Option<String>,
+    /// Minutes until the VM powers itself off.
+    pub shutdown_minutes: u32,
+}
+
 pub struct ProvisionParams<'a> {
     pub app: &'a AppHandle,
     pub rental_id: &'a str,
@@ -37,6 +50,7 @@ pub struct ProvisionParams<'a> {
     /// Already checked by `toolchain::validate` in `start_rental`.
     pub tools: &'a [ToolRequirement],
     pub clone: Option<&'a CloneSpec>,
+    pub gpu: Option<&'a GpuProvision>,
 }
 
 /// Hashes the VM login password in Rust (SHA-512-crypt, the format `/etc/
@@ -80,6 +94,22 @@ pub async fn preflight() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Writes `contents` to a new file only the current user can read.
+fn write_private_file(path: &std::path::Path, contents: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(path)
+        .and_then(|mut f| f.write_all(contents.as_bytes()))
+        .map_err(|e| e.to_string())
 }
 
 fn artifact_dir(app: &AppHandle, rental_id: &str) -> Result<PathBuf, String> {
@@ -489,6 +519,7 @@ fn claude_code_tasks(vm_username: &str, version: &str) -> String {
 /// format. Task order matches the "desktop setup before clone" requirement:
 /// base packages -> create user -> desktop/VNC/websockify (systemd-managed)
 /// -> IDEs (+ KVM with Android Studio) -> repo clone -> toolchain.
+#[cfg(test)]
 fn build_playbook(
     vm_username: &str,
     password_hash: &str,
@@ -498,6 +529,35 @@ fn build_playbook(
     tools: &[ToolRequirement],
     clone: Option<&CloneSpec>,
 ) -> String {
+    build_playbook_with_gpu(
+        vm_username,
+        password_hash,
+        authorized_key_line,
+        vnc_password,
+        ides,
+        tools,
+        clone,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_playbook_with_gpu(
+    vm_username: &str,
+    password_hash: &str,
+    authorized_key_line: &str,
+    vnc_password: &str,
+    ides: &[Ide],
+    tools: &[ToolRequirement],
+    clone: Option<&CloneSpec>,
+    gpu: Option<&GpuProvision>,
+) -> String {
+    // Desktop reachable from the internet (CPU rentals) or only from the VM
+    // itself, through the SSH tunnel (GPU rentals).
+    let desktop_bind = if gpu.is_some() { "127.0.0.1" } else { "0.0.0.0" };
+    let autostop_task = gpu.map(autostop_task).unwrap_or_default();
+    let vllm_tasks = gpu.map(vllm_tasks).unwrap_or_default();
+
     let clone_task = clone
         .map(|c| {
             format!(
@@ -528,7 +588,7 @@ fn build_playbook(
   become: true
   gather_facts: true
 
-  tasks:
+  tasks:{autostop_task}
     - name: Update apt cache and install base packages
       tags: [base]
       ansible.builtin.apt:
@@ -678,7 +738,7 @@ fn build_playbook(
 
           [Service]
           Type=simple
-          ExecStart=/usr/bin/websockify 0.0.0.0:6080 localhost:5901 --web=/usr/share/novnc/
+          ExecStart=/usr/bin/websockify {desktop_bind}:6080 localhost:5901 --web=/usr/share/novnc/
           Restart=on-failure
 
           [Install]
@@ -694,14 +754,118 @@ fn build_playbook(
       loop:
         - rdm-vnc.service
         - rdm-websockify.service
-{ide_tasks}{clone_task}{toolchain_tasks}"#,
+{vllm_tasks}{ide_tasks}{clone_task}{toolchain_tasks}"#,
         vm_username = vm_username,
         password_hash = password_hash,
         authorized_key_line = authorized_key_line,
         vnc_password = vnc_password,
+        desktop_bind = desktop_bind,
+        autostop_task = autostop_task,
+        vllm_tasks = vllm_tasks,
         ide_tasks = ide_tasks(vm_username, ides),
         clone_task = clone_task,
         toolchain_tasks = toolchain_tasks(vm_username, tools, clone),
+    )
+}
+
+/// Pinned so a new vLLM release can't change what a rental installs. vLLM
+/// needs Python 3.11 or newer; Ubuntu 22.04 ships 3.10, so it gets its own
+/// environment built by `uv`.
+pub const VLLM_VERSION: &str = "0.35.0";
+const VLLM_PYTHON: &str = "3.12";
+
+/// First task of a GPU playbook, so the timer is armed even if a later task
+/// fails. It runs inside the VM, so the VM powers off with the app closed or
+/// the laptop asleep; the instance is launched with
+/// `InstanceInitiatedShutdownBehavior=terminate`.
+fn autostop_task(gpu: &GpuProvision) -> String {
+    format!(
+        r#"
+    - name: Arm the automatic shutdown timer
+      tags: [autostop]
+      ansible.builtin.command: shutdown -h +{minutes}
+"#,
+        minutes = gpu.shutdown_minutes.max(1),
+    )
+}
+
+fn vllm_tasks(gpu: &GpuProvision) -> String {
+    let token_line = if gpu.hf_token.is_some() {
+        "          HF_TOKEN={{ hf_token }}\n"
+    } else {
+        ""
+    };
+    format!(
+        r#"
+    - name: Install uv
+      tags: [vllm]
+      ansible.builtin.shell: curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/usr/local/bin sh
+      args:
+        creates: /usr/local/bin/uv
+
+    - name: Create the vLLM Python environment
+      tags: [vllm]
+      ansible.builtin.command: uv venv --python {python} /opt/vllm
+      args:
+        creates: /opt/vllm/bin/python
+
+    - name: Install vLLM
+      tags: [vllm]
+      ansible.builtin.command: uv pip install --python /opt/vllm/bin/python vllm=={version}
+      args:
+        creates: /opt/vllm/bin/vllm
+
+    - name: Create the model cache
+      tags: [vllm]
+      ansible.builtin.file:
+        path: /opt/hf-cache
+        state: directory
+        owner: ubuntu
+        mode: "0755"
+
+    - name: Write the vLLM environment file
+      tags: [vllm]
+      no_log: true
+      ansible.builtin.copy:
+        dest: /etc/rdm-vllm.env
+        mode: "0600"
+        content: |
+          HF_HOME=/opt/hf-cache
+{token_line}
+    - name: Install the systemd unit for vLLM
+      tags: [vllm]
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/rdm-vllm.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Remote Dev Machine vLLM server
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=simple
+          User=ubuntu
+          EnvironmentFile=/etc/rdm-vllm.env
+          ExecStart=/opt/vllm/bin/vllm serve {model} --host 127.0.0.1 --port 8000
+          Restart=on-failure
+          RestartSec=10
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Enable and start vLLM
+      tags: [vllm]
+      ansible.builtin.systemd:
+        name: rdm-vllm.service
+        daemon_reload: true
+        enabled: true
+        state: started
+"#,
+        python = VLLM_PYTHON,
+        version = VLLM_VERSION,
+        model = gpu.model,
+        token_line = token_line,
     )
 }
 
@@ -724,6 +888,7 @@ fn phase_for_tags(tags: &[String]) -> Option<&'static str> {
             "packages" => return Some("packages"),
             "clone" => return Some("clone"),
             "toolchain" => return Some("toolchain"),
+            "vllm" => return Some("vllm"),
             _ => {}
         }
     }
@@ -748,7 +913,7 @@ pub async fn provision(params: ProvisionParams<'_>) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
 
     let password_hash = hash_password(params.vm_password)?;
-    let playbook = build_playbook(
+    let playbook = build_playbook_with_gpu(
         params.vm_username,
         &password_hash,
         params.authorized_key_line,
@@ -756,6 +921,7 @@ pub async fn provision(params: ProvisionParams<'_>) -> Result<(), String> {
         params.ides,
         params.tools,
         params.clone,
+        params.gpu,
     );
     std::fs::write(&playbook_path, &playbook).map_err(|e| e.to_string())?;
 
@@ -785,17 +951,33 @@ pub async fn provision(params: ProvisionParams<'_>) -> Result<(), String> {
         .join("ansible")
         .join("callback_plugins");
 
-    let mut child = Command::new("ansible-playbook")
-        .arg("-i")
-        .arg(&inventory_path)
-        .arg(&playbook_path)
+    // Secrets that must stay out of the (logged) playbook text go in a
+    // private vars file, deleted as soon as ansible-playbook exits.
+    let vars_path = dir.join("secret-vars.json");
+    let hf_token = params.gpu.and_then(|g| g.hf_token.as_deref());
+    if let Some(token) = hf_token {
+        write_private_file(&vars_path, &serde_json::json!({ "hf_token": token }).to_string())?;
+    }
+
+    let mut command = Command::new("ansible-playbook");
+    command.arg("-i").arg(&inventory_path).arg(&playbook_path);
+    if hf_token.is_some() {
+        command.arg("-e").arg(format!("@{}", vars_path.display()));
+    }
+    let spawned = command
         .env("ANSIBLE_HOST_KEY_CHECKING", "False")
         .env("ANSIBLE_STDOUT_CALLBACK", "rdm_ndjson")
         .env("ANSIBLE_CALLBACK_PLUGINS", &callback_dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Could not start ansible-playbook: {e}"))?;
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            let _ = std::fs::remove_file(&vars_path);
+            return Err(format!("Could not start ansible-playbook: {e}"));
+        }
+    };
 
     let stdout = child
         .stdout
@@ -827,7 +1009,9 @@ pub async fn provision(params: ProvisionParams<'_>) -> Result<(), String> {
     let status = child
         .wait()
         .await
-        .map_err(|e| format!("Could not wait on ansible-playbook: {e}"))?;
+        .map_err(|e| format!("Could not wait on ansible-playbook: {e}"));
+    let _ = std::fs::remove_file(&vars_path);
+    let status = status?;
 
     if !status.success() {
         return Err(format!(
@@ -895,6 +1079,61 @@ mod tests {
         assert_eq!(fields[1], "6");
         assert_eq!(fields[3].len(), 16, "salt must be exactly 16 chars: {hash}");
         assert_eq!(fields[4].len(), 86);
+    }
+
+    fn gpu(token: Option<&str>) -> GpuProvision {
+        GpuProvision {
+            model: "Qwen/Qwen2.5-1.5B-Instruct".to_string(),
+            hf_token: token.map(str::to_string),
+            shutdown_minutes: 120,
+        }
+    }
+
+    #[test]
+    fn gpu_playbook_arms_the_timer_first_and_serves_vllm_on_localhost() {
+        let hash = hash_password("s3cret!").unwrap();
+        let g = gpu(None);
+        let playbook = build_playbook_with_gpu(
+            "dev", &hash, "ssh-ed25519 AAAA... key", "vncpass", &[], &[], None, Some(&g),
+        );
+        syntax_check(&playbook);
+        let timer = playbook.find("shutdown -h +120").unwrap();
+        let first_package = playbook.find("Update apt cache").unwrap();
+        assert!(timer < first_package, "the timer must be the first task");
+        assert!(playbook.contains("--host 127.0.0.1 --port 8000"));
+        assert!(playbook.contains("vllm serve Qwen/Qwen2.5-1.5B-Instruct"));
+        assert!(playbook.contains(&format!("vllm=={VLLM_VERSION}")));
+        assert!(playbook.contains("uv venv --python 3.12"));
+        // The desktop is reachable only through the tunnel.
+        assert!(playbook.contains("websockify 127.0.0.1:6080"));
+        assert!(!playbook.contains("0.0.0.0:6080"));
+    }
+
+    #[test]
+    fn gpu_playbook_never_contains_the_hugging_face_token() {
+        let hash = hash_password("s3cret!").unwrap();
+        let g = gpu(Some("hf_supersecret"));
+        let playbook = build_playbook_with_gpu(
+            "dev", &hash, "ssh-ed25519 AAAA... key", "vncpass", &[], &[], None, Some(&g),
+        );
+        syntax_check(&playbook);
+        assert!(!playbook.contains("hf_supersecret"));
+        assert!(playbook.contains("HF_TOKEN={{ hf_token }}"));
+        assert!(playbook.contains("no_log: true"));
+        // Without a token the line is absent.
+        let without = build_playbook_with_gpu(
+            "dev", &hash, "ssh-ed25519 AAAA... key", "vncpass", &[], &[], None, Some(&gpu(None)),
+        );
+        assert!(!without.contains("HF_TOKEN"));
+    }
+
+    #[test]
+    fn cpu_playbook_is_unchanged_by_the_gpu_options() {
+        let hash = hash_password("s3cret!").unwrap();
+        let playbook = build_playbook("dev", &hash, "ssh-ed25519 AAAA... key", "vncpass", &[], &[], None);
+        assert!(playbook.contains("websockify 0.0.0.0:6080"));
+        assert!(!playbook.contains("vllm"));
+        assert!(!playbook.contains("shutdown -h"));
     }
 
     #[test]

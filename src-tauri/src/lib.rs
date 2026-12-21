@@ -7,6 +7,7 @@ mod rentals;
 mod ssh;
 mod sync;
 mod toolchain;
+mod vllm;
 
 use commands::accounts::{
     add_cloud_account, delete_cloud_account, list_cloud_accounts, AccountsFileLock,
@@ -19,13 +20,15 @@ use commands::projects::{
     detect_local_project, preview_local_sync_back, sync_local_project_back,
 };
 use commands::rentals::{
-    get_provisioning_log, get_rental, get_rental_actual_cost, list_instance_types, list_rentals,
+    extend_rental, forget_hf_token, get_provisioning_log, has_saved_hf_token, vllm_control, vllm_logs,
+    vllm_status, get_rental, get_rental_actual_cost, list_instance_types, list_rentals,
     refresh_rental_access, start_rental, stop_rental,
 };
 use commands::terminal::{close_terminal, open_ssh_terminal, resize_terminal, write_terminal};
 use github::GithubLinkState;
 use rentals::{ActualCostCache, InstanceTypesCache, RentalsState};
 use ssh::terminal::SshTerminalState;
+use ssh::tunnel::TunnelState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -41,6 +44,7 @@ pub fn run() {
         .manage(InstanceTypesCache::default())
         .manage(GithubLinkState::default())
         .manage(SshTerminalState::default())
+        .manage(TunnelState::default())
         .setup(|app| {
             // Re-attach to rentals that outlived the previous run.
             let handle = app.handle().clone();
@@ -74,6 +78,12 @@ pub fn run() {
             write_terminal,
             resize_terminal,
             close_terminal,
+            extend_rental,
+            vllm_status,
+            vllm_control,
+            vllm_logs,
+            has_saved_hf_token,
+            forget_hf_token,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

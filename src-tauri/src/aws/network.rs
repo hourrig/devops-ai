@@ -96,15 +96,26 @@ async fn authorize_port(
     Ok(())
 }
 
-/// Creates a security group opening the noVNC port and the SSH port, both
+/// The ports a rental's security group opens to the caller. GPU rentals reach
+/// the desktop and vLLM through an SSH tunnel, so for them only SSH is open.
+pub fn ingress_ports(tunneled: bool) -> Vec<i32> {
+    if tunneled {
+        vec![SSH_PORT]
+    } else {
+        vec![NOVNC_PORT, SSH_PORT]
+    }
+}
+
+/// Creates a security group opening `ports` (see [`ingress_ports`]), each
 /// scoped ONLY to the caller's current IP. SSH is opened deliberately, so
 /// this app's own Ansible provisioning (and the on-demand terminal) can
-/// reach the instance — never widen either rule to 0.0.0.0/0.
+/// reach the instance — never widen any rule to 0.0.0.0/0.
 pub async fn create_scoped_security_group(
     ec2: &Client,
     vpc_id: &str,
     rental_id: &str,
     caller_ip: &str,
+    ports: &[i32],
 ) -> Result<String, String> {
     let created = ec2
         .create_security_group()
@@ -120,8 +131,9 @@ pub async fn create_scoped_security_group(
         .ok_or_else(|| "CreateSecurityGroup returned no group id".to_string())?
         .to_string();
 
-    authorize_port(ec2, &group_id, NOVNC_PORT, caller_ip).await?;
-    authorize_port(ec2, &group_id, SSH_PORT, caller_ip).await?;
+    for port in ports {
+        authorize_port(ec2, &group_id, *port, caller_ip).await?;
+    }
 
     Ok(group_id)
 }
@@ -148,7 +160,9 @@ pub async fn delete_security_group(ec2: &Client, group_id: &str) -> Result<(), S
 /// created with the caller's IP at rental start, so a changed IP (new
 /// network, VPN) would otherwise lock the user out of a running rental.
 /// Existing rules for those two ports are revoked first; the rules stay
-/// scoped to a single `/32`. A no-op when already scoped to `caller_ip`.
+/// scoped to a single `/32`. A no-op when already scoped to `caller_ip`. Only
+/// ports the group already opens are re-scoped, so a tunneled (SSH-only)
+/// group never grows a noVNC rule.
 pub async fn rescope_security_group(
     ec2: &Client,
     group_id: &str,
@@ -164,6 +178,7 @@ pub async fn rescope_security_group(
 
     let mut stale = Vec::new();
     let mut current_ports = Vec::new();
+    let mut open_ports = Vec::new();
     for group in described.security_groups() {
         for perm in group.ip_permissions() {
             let Some(port) = perm.from_port() else {
@@ -172,6 +187,7 @@ pub async fn rescope_security_group(
             if port != NOVNC_PORT && port != SSH_PORT {
                 continue;
             }
+            open_ports.push(port);
             let cidrs: Vec<&str> = perm
                 .ip_ranges()
                 .iter()
@@ -193,10 +209,23 @@ pub async fn rescope_security_group(
             .await
             .map_err(|e| format!("Could not revoke stale ingress rules: {e:?}"))?;
     }
-    for port in [NOVNC_PORT, SSH_PORT] {
+    open_ports.sort_unstable();
+    open_ports.dedup();
+    for port in open_ports {
         if !current_ports.contains(&port) {
             authorize_port(ec2, group_id, port, caller_ip).await?;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tunneled_groups_open_only_ssh() {
+        assert_eq!(ingress_ports(true), vec![SSH_PORT]);
+        assert_eq!(ingress_ports(false), vec![NOVNC_PORT, SSH_PORT]);
+    }
 }

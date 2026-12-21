@@ -3,6 +3,8 @@ use crate::aws;
 use crate::github;
 use crate::project_kind::Ide;
 use crate::ssh;
+use crate::ssh::tunnel::{self, ForwardedPort};
+use crate::vllm::{self, GpuRentalRequest};
 use crate::sync;
 use crate::toolchain::ToolRequirement;
 use aws_sdk_ec2::Client as Ec2Client;
@@ -48,6 +50,19 @@ pub enum RentalStatus {
     Failed,
 }
 
+/// What a GPU rental adds to its record.
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuRentalInfo {
+    pub model: String,
+    pub time_limit_minutes: u32,
+    pub volume_gb: i32,
+    /// When the VM powers itself off (launch time plus the limit). Set once
+    /// the instance has launched.
+    #[serde(default)]
+    pub expires_at: Option<String>,
+}
+
 /// Persisted to `rentals.json` (minus the log and the VNC password, which
 /// lives in the keyring) so running VMs can be re-attached after a restart.
 #[derive(Clone, Serialize, Deserialize)]
@@ -74,6 +89,16 @@ pub struct RentalRecord {
     pub hourly_rate_usd: Option<f64>,
     #[serde(default)]
     pub rate_source: Option<String>,
+    /// Set for GPU rentals (vLLM, tunnel, auto-stop).
+    #[serde(default)]
+    pub gpu: Option<GpuRentalInfo>,
+    /// The VM shut itself down at its time limit.
+    #[serde(default)]
+    pub auto_stopped: bool,
+    /// Where the SSH tunnel's forwards landed on this computer. Rebuilt on
+    /// every launch of the app, so never persisted.
+    #[serde(skip)]
+    pub tunnel_ports: Vec<ForwardedPort>,
     #[serde(skip)]
     pub vnc_password: Option<String>,
     #[serde(skip)]
@@ -110,11 +135,30 @@ pub struct RentalDto {
     pub stopped_at: Option<String>,
     pub error: Option<String>,
     pub connection: Option<RentalConnection>,
+    pub gpu: Option<GpuRentalInfo>,
+    pub auto_stopped: bool,
+    /// `http://localhost:<port>` for the vLLM API once the tunnel is up.
+    pub vllm_url: Option<String>,
 }
 
 impl RentalRecord {
     pub fn to_dto(&self) -> RentalDto {
+        // GPU rentals open no desktop port to the internet: the app connects
+        // to the local end of the SSH tunnel instead.
+        let desktop_local = self
+            .tunnel_ports
+            .iter()
+            .find(|p| p.remote == vllm::DESKTOP_PORT)
+            .map(|p| p.local);
         let connection = match (&self.public_ip, &self.vnc_password) {
+            _ if self.gpu.is_some() => match (desktop_local, &self.vnc_password) {
+                (Some(port), Some(password)) => Some(RentalConnection {
+                    public_ip: "127.0.0.1".to_string(),
+                    vnc_port: port,
+                    vnc_password: password.clone(),
+                }),
+                _ => None,
+            },
             (Some(ip), Some(password)) => Some(RentalConnection {
                 public_ip: ip.clone(),
                 vnc_port: aws::network::NOVNC_PORT as u16,
@@ -122,6 +166,11 @@ impl RentalRecord {
             }),
             _ => None,
         };
+        let vllm_url = self
+            .tunnel_ports
+            .iter()
+            .find(|p| p.remote == vllm::VLLM_PORT)
+            .map(|p| format!("http://localhost:{}", p.local));
 
         RentalDto {
             id: self.id.clone(),
@@ -139,6 +188,9 @@ impl RentalRecord {
             stopped_at: self.stopped_at.clone(),
             error: self.error.clone(),
             connection,
+            gpu: self.gpu.clone(),
+            auto_stopped: self.auto_stopped,
+            vllm_url,
         }
     }
 }
@@ -261,6 +313,7 @@ async fn cleanup(
     security_group_id: Option<&str>,
     key_pair_name: Option<&str>,
 ) {
+    tunnel::close(app, id).await;
     if let Some(instance_id) = instance_id {
         if let Err(e) = aws::instance::terminate_instance(ec2, instance_id).await {
             eprintln!("cleanup: {e}");
@@ -326,6 +379,9 @@ pub fn new_record(
         launched_at: None,
         hourly_rate_usd: None,
         rate_source: None,
+        gpu: None,
+        auto_stopped: false,
+        tunnel_ports: Vec::new(),
         vnc_password: None,
         provisioning_log: Vec::new(),
         created_at: now_iso(),
@@ -346,6 +402,7 @@ pub async fn provision(
     vm_password: String,
     ides: Vec<Ide>,
     tools: Vec<ToolRequirement>,
+    gpu_request: Option<GpuRentalRequest>,
 ) {
     // Ansible cannot run as a control node on native Windows at all (an
     // upstream limitation, not something bundling could fix) — fail
@@ -384,32 +441,78 @@ pub async fn provision(
         aws::credentials::build_sdk_config(&account.region, &account.access_key_id, &secret).await;
     let ec2 = Ec2Client::new(&sdk_config);
 
-    match aws::instance_types::is_emulator_capable(&ec2, &instance_type).await {
-        Ok(true) => {}
-        Ok(false) => {
+    // What this rental boots: Ubuntu for CPU machines, the Deep Learning AMI
+    // (NVIDIA driver preinstalled) for GPU machines.
+    let (ami_id, root_device_name, volume_gb) = if let Some(request) = &gpu_request {
+        let vcpus = match aws::instance_types::gpu_vcpus(&ec2, &instance_type).await {
+            Ok(v) => v,
+            Err(e) => {
+                set_failed(&app, &id, e).await;
+                return;
+            }
+        };
+        // Check the account's vCPU quota before creating anything, so a
+        // new account (default quota 0) learns why and nothing is left behind.
+        if let Some(quota) = aws::quota::read_g_vcpu_quota(&sdk_config).await {
+            if !aws::quota::covers(quota, vcpus) {
+                set_failed(
+                    &app,
+                    &id,
+                    aws::quota::explain_shortfall(Some(quota), vcpus, &account.region),
+                )
+                .await;
+                return;
+            }
+        }
+        let ami = match aws::ami::resolve_gpu_ami(&ec2).await {
+            Ok(v) => v,
+            Err(e) => {
+                set_failed(&app, &id, e).await;
+                return;
+            }
+        };
+        if request.volume_gb < ami.min_volume_gb {
             set_failed(
                 &app,
                 &id,
                 format!(
-                    "Instance type {instance_type} can't run the Android emulator in {} \
-                     (needs x86_64 with nested virtualization, at least 4 vCPU / 8 GiB)",
-                    account.region
+                    "The GPU image needs a disk of at least {} GB; {} GB was requested",
+                    ami.min_volume_gb, request.volume_gb
                 ),
             )
             .await;
             return;
         }
-        Err(e) => {
-            set_failed(&app, &id, e).await;
-            return;
+        (ami.image_id, ami.root_device_name, request.volume_gb)
+    } else {
+        match aws::instance_types::is_emulator_capable(&ec2, &instance_type).await {
+            Ok(true) => {}
+            Ok(false) => {
+                set_failed(
+                    &app,
+                    &id,
+                    format!(
+                        "Instance type {instance_type} can't run the Android emulator in {} \
+                         (needs x86_64 with nested virtualization, at least 4 vCPU / 8 GiB)",
+                        account.region
+                    ),
+                )
+                .await;
+                return;
+            }
+            Err(e) => {
+                set_failed(&app, &id, e).await;
+                return;
+            }
         }
-    }
-
-    let (ami_id, root_device_name) = match aws::ami::resolve_ubuntu_ami(&ec2).await {
-        Ok(v) => v,
-        Err(e) => {
-            set_failed(&app, &id, e).await;
-            return;
+        match aws::ami::resolve_ubuntu_ami(&ec2).await {
+            Ok((ami_id, root_device_name)) => {
+                (ami_id, root_device_name, aws::instance::ROOT_VOLUME_GB)
+            }
+            Err(e) => {
+                set_failed(&app, &id, e).await;
+                return;
+            }
         }
     };
 
@@ -430,7 +533,15 @@ pub async fn provision(
     };
 
     let security_group_id =
-        match aws::network::create_scoped_security_group(&ec2, &vpc_id, &id, &caller_ip).await {
+        match aws::network::create_scoped_security_group(
+            &ec2,
+            &vpc_id,
+            &id,
+            &caller_ip,
+            &aws::network::ingress_ports(gpu_request.is_some()),
+        )
+        .await
+        {
             Ok(v) => v,
             Err(e) => {
                 set_failed(&app, &id, e).await;
@@ -499,15 +610,34 @@ pub async fn provision(
         None => None,
     };
 
+    let hf_token = match gpu_request.as_ref().map(|g| g.resolve_token()) {
+        Some(Ok(token)) => token,
+        Some(Err(e)) => {
+            cleanup_and_fail(
+                &app,
+                &ec2,
+                &id,
+                None,
+                Some(&security_group_id),
+                Some(&key_pair_name),
+                e,
+            )
+            .await;
+            return;
+        }
+        None => None,
+    };
+
     let vnc_password = ssh::generate_vnc_password();
 
     let instance_id = match aws::instance::launch_instance(
         &ec2,
         &ami_id,
         &root_device_name,
-        aws::instance::ROOT_VOLUME_GB,
+        volume_gb,
         &instance_type,
-        true,
+        gpu_request.is_none(),
+        gpu_request.is_some(),
         &subnet_id,
         &security_group_id,
         &id,
@@ -517,6 +647,16 @@ pub async fn provision(
     {
         Ok(v) => v,
         Err(e) => {
+            // The up-front quota read can be denied; AWS's own refusal at
+            // launch gets the same explanation.
+            let message = if aws::quota::is_quota_error(&e) {
+                let vcpus = aws::instance_types::gpu_vcpus(&ec2, &instance_type)
+                    .await
+                    .unwrap_or(0);
+                aws::quota::explain_shortfall(None, vcpus, &account.region)
+            } else {
+                e
+            };
             cleanup_and_fail(
                 &app,
                 &ec2,
@@ -524,7 +664,7 @@ pub async fn provision(
                 None,
                 Some(&security_group_id),
                 Some(&key_pair_name),
-                e,
+                message,
             )
             .await;
             return;
@@ -539,15 +679,25 @@ pub async fn provision(
         &sdk_config,
         &account.region,
         &instance_type,
-        aws::instance::ROOT_VOLUME_GB,
+        volume_gb,
     )
     .await
     .map_err(|e| eprintln!("rental {id}: no cost estimate: {e}"))
     .ok();
+    let launched_at = chrono::Utc::now();
+    let expires_at = gpu_request
+        .as_ref()
+        .map(|g| launched_at + chrono::Duration::minutes(i64::from(g.time_limit_minutes)));
     update_record(&app, &id, |r| {
         r.ec2_instance_id = Some(instance_id.clone());
         r.vnc_password = Some(vnc_password.clone());
-        r.launched_at = Some(now_iso());
+        r.launched_at = Some(launched_at.to_rfc3339());
+        r.gpu = gpu_request.as_ref().map(|g| GpuRentalInfo {
+            model: g.model.clone(),
+            time_limit_minutes: g.time_limit_minutes,
+            volume_gb,
+            expires_at: expires_at.map(|t| t.to_rfc3339()),
+        });
         r.hourly_rate_usd = rate.map(|r| r.total());
         r.rate_source = rate.map(|r| r.source.as_str().to_string());
     })
@@ -614,6 +764,18 @@ pub async fn provision(
         }
     };
 
+    // The timer counts from launch, so subtract what boot and waiting for SSH
+    // already used (rounded up, at least a minute).
+    let gpu_provision = gpu_request.as_ref().map(|g| {
+        let elapsed = (chrono::Utc::now() - launched_at).num_seconds().max(0) as u32;
+        let remaining_secs = (g.time_limit_minutes * 60).saturating_sub(elapsed);
+        ansible::GpuProvision {
+            model: g.model.clone(),
+            hf_token: hf_token.clone(),
+            shutdown_minutes: remaining_secs.div_ceil(60).max(1),
+        }
+    });
+
     let ansible_result = ansible::provision(ansible::ProvisionParams {
         app: &app,
         rental_id: &id,
@@ -626,6 +788,7 @@ pub async fn provision(
         ides: &ides,
         tools: &tools,
         clone: clone_spec.as_ref(),
+        gpu: gpu_provision.as_ref(),
     })
     .await;
     ssh::remove_key_file(&key_path);
@@ -660,13 +823,17 @@ pub async fn provision(
         }
     }
 
-    if let Err(e) = aws::instance::wait_for_port_open(
-        &public_ip,
-        aws::network::NOVNC_PORT as u16,
-        Duration::from_secs(180),
-    )
-    .await
-    {
+    let ready = if gpu_request.is_some() {
+        wait_for_gpu_desktop(&app, &id, &public_ip).await
+    } else {
+        aws::instance::wait_for_port_open(
+            &public_ip,
+            aws::network::NOVNC_PORT as u16,
+            Duration::from_secs(180),
+        )
+        .await
+    };
+    if let Err(e) = ready {
         cleanup_and_fail(
             &app,
             &ec2,
@@ -683,6 +850,132 @@ pub async fn provision(
     set_status(&app, &id, RentalStatus::Ready).await;
     update_record(&app, &id, |r| r.started_at = Some(now_iso())).await;
     set_status(&app, &id, RentalStatus::Running).await;
+    if let Some(expires_at) = expires_at {
+        schedule_expiry_check(&app, &id, expires_at);
+    }
+}
+
+/// Opens the SSH tunnel and waits until the desktop answers through it. The
+/// VM exposes no desktop port, so this is the only way the app reaches it.
+async fn wait_for_gpu_desktop(app: &AppHandle, id: &str, host: &str) -> Result<(), String> {
+    let ports = tunnel::open(
+        app,
+        id,
+        host,
+        &[
+            (vllm::DESKTOP_PORT, vllm::DESKTOP_PORT),
+            (vllm::VLLM_PORT, vllm::VLLM_PORT),
+        ],
+    )
+    .await?;
+    update_record(app, id, |r| r.tunnel_ports = ports.clone()).await;
+    let desktop_local = ports
+        .iter()
+        .find(|p| p.remote == vllm::DESKTOP_PORT)
+        .map(|p| p.local)
+        .ok_or("The desktop tunnel did not open")?;
+
+    let client = reqwest::Client::new();
+    let url = format!("http://127.0.0.1:{desktop_local}/vnc.html");
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    while std::time::Instant::now() < deadline {
+        let ok = client
+            .get(&url)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false);
+        if ok {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+    Err("The remote desktop did not come up through the SSH tunnel".to_string())
+}
+
+/// Checks the rental once its time limit has passed, so a VM that shut itself
+/// down is shown as auto-stopped while the app is open, not only at the next
+/// launch.
+fn schedule_expiry_check(app: &AppHandle, id: &str, expires_at: chrono::DateTime<chrono::Utc>) {
+    let app = app.clone();
+    let id = id.to_string();
+    tauri::async_runtime::spawn(async move {
+        let wait = (expires_at - chrono::Utc::now()).num_seconds().max(0) as u64 + 120;
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        // `extend_rental` moves the deadline; only act if it still has passed.
+        let current = get_record(&app, &id)
+            .await
+            .and_then(|r| r.gpu)
+            .and_then(|g| g.expires_at)
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok());
+        if current.is_some_and(|t| t.with_timezone(&chrono::Utc) <= chrono::Utc::now()) {
+            reconcile(app, id).await;
+        }
+    });
+}
+
+/// Whether a rental's time limit has passed (with a small margin for clock
+/// differences and the shutdown itself).
+fn is_expired(gpu: Option<&GpuRentalInfo>) -> bool {
+    gpu.and_then(|g| g.expires_at.as_deref())
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .is_some_and(|t| t.with_timezone(&chrono::Utc) - chrono::Duration::minutes(2) <= chrono::Utc::now())
+}
+
+/// Adds time to a GPU rental by re-arming the VM's shutdown timer.
+pub async fn extend(app: &AppHandle, id: &str, minutes: u32) -> Result<RentalDto, String> {
+    let record = get_record(app, id)
+        .await
+        .ok_or_else(|| format!("No rental with id {id}"))?;
+    let gpu = record
+        .gpu
+        .as_ref()
+        .ok_or_else(|| "Only GPU rentals have a time limit".to_string())?;
+    if !matches!(record.status, RentalStatus::Ready | RentalStatus::Running) {
+        return Err("The rental is not running".to_string());
+    }
+    let expires_at = gpu
+        .expires_at
+        .as_deref()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&chrono::Utc))
+        .ok_or("This rental has no expiry time")?;
+    let new_expires_at = expires_at + chrono::Duration::minutes(i64::from(minutes));
+    let remaining_minutes = (new_expires_at - chrono::Utc::now()).num_minutes();
+    if !(1..=i64::from(vllm::MAX_TIME_LIMIT_MINUTES)).contains(&remaining_minutes) {
+        return Err(format!(
+            "A rental can run at most {} hours from now",
+            vllm::MAX_TIME_LIMIT_MINUTES / 60
+        ));
+    }
+    let host = record
+        .public_ip
+        .clone()
+        .ok_or("The rental has no public IP yet")?;
+    let key = ssh::load_private_key(id)?;
+    let (code, output) = ssh::exec(
+        &host,
+        "ubuntu",
+        &key,
+        &format!("sudo shutdown -c; sudo shutdown -h +{remaining_minutes}"),
+    )
+    .await?;
+    if code != 0 {
+        return Err(format!("Could not extend the time limit: {}", output.trim()));
+    }
+    update_record(app, id, |r| {
+        if let Some(g) = r.gpu.as_mut() {
+            g.expires_at = Some(new_expires_at.to_rfc3339());
+            g.time_limit_minutes += minutes;
+        }
+    })
+    .await;
+    schedule_expiry_check(app, id, new_expires_at);
+    get_record(app, id)
+        .await
+        .map(|r| r.to_dto())
+        .ok_or_else(|| format!("No rental with id {id}"))
 }
 
 /// Terminates the instance and revokes the security group and keypair, then
@@ -807,7 +1100,36 @@ pub async fn reconcile(app: AppHandle, id: String) {
             };
             match aws::instance::check_liveness(&ec2, instance_id).await {
                 Ok(aws::instance::Liveness::Running(ip)) => {
-                    update_record(&app, &id, |r| r.public_ip = Some(ip)).await;
+                    update_record(&app, &id, |r| r.public_ip = Some(ip.clone())).await;
+                    if let Some(gpu) = &record.gpu {
+                        // After an app restart the tunnel is gone; the VM's
+                        // desktop and vLLM are only reachable through it.
+                        if tunnel::ports(&app, &id).await.is_none() {
+                            match tunnel::open(
+                                &app,
+                                &id,
+                                &ip,
+                                &[
+                                    (vllm::DESKTOP_PORT, vllm::DESKTOP_PORT),
+                                    (vllm::VLLM_PORT, vllm::VLLM_PORT),
+                                ],
+                            )
+                            .await
+                            {
+                                Ok(ports) => {
+                                    update_record(&app, &id, |r| r.tunnel_ports = ports).await
+                                }
+                                Err(e) => eprintln!("reconcile {id}: could not reopen tunnel: {e}"),
+                            }
+                        }
+                        if let Some(expires_at) = gpu
+                            .expires_at
+                            .as_deref()
+                            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                        {
+                            schedule_expiry_check(&app, &id, expires_at.with_timezone(&chrono::Utc));
+                        }
+                    }
                     if let Some(sg_id) = record.security_group_id.as_deref() {
                         let rescoped = match aws::network::lookup_caller_ip().await {
                             Ok(ip) => aws::network::rescope_security_group(&ec2, sg_id, &ip).await,
@@ -817,6 +1139,30 @@ pub async fn reconcile(app: AppHandle, id: String) {
                             eprintln!("reconcile {id}: {e}");
                         }
                     }
+                }
+                Ok(aws::instance::Liveness::Gone) if is_expired(record.gpu.as_ref()) => {
+                    // The VM's own timer fired and terminated it: that is the
+                    // time limit working, not a failure.
+                    cleanup(
+                        &app,
+                        &ec2,
+                        &id,
+                        None,
+                        record.security_group_id.as_deref(),
+                        record.key_pair_name.as_deref(),
+                    )
+                    .await;
+                    update_record(&app, &id, |r| {
+                        r.auto_stopped = true;
+                        r.stopped_at = r
+                            .gpu
+                            .as_ref()
+                            .and_then(|g| g.expires_at.clone())
+                            .or_else(|| Some(now_iso()));
+                        r.tunnel_ports.clear();
+                    })
+                    .await;
+                    set_status(&app, &id, RentalStatus::Released).await;
                 }
                 Ok(aws::instance::Liveness::Gone) => {
                     cleanup(
@@ -909,6 +1255,66 @@ mod tests {
         assert_eq!(back.status, RentalStatus::Running);
         assert!(back.vnc_password.is_none());
         assert!(back.provisioning_log.is_empty());
+    }
+
+    fn gpu_info(expires_in_minutes: i64) -> GpuRentalInfo {
+        GpuRentalInfo {
+            model: "Qwen/Qwen2.5-1.5B-Instruct".into(),
+            time_limit_minutes: 120,
+            volume_gb: 200,
+            expires_at: Some(
+                (chrono::Utc::now() + chrono::Duration::minutes(expires_in_minutes)).to_rfc3339(),
+            ),
+        }
+    }
+
+    #[test]
+    fn gpu_rentals_connect_to_the_desktop_through_the_tunnel() {
+        let mut r = record(RentalStatus::Running);
+        r.public_ip = Some("203.0.113.7".into());
+        r.vnc_password = Some("pw".into());
+        r.gpu = Some(gpu_info(60));
+        // No tunnel yet: no connection, and the real IP is never offered.
+        assert!(r.to_dto().connection.is_none());
+
+        r.tunnel_ports = vec![
+            ForwardedPort { remote: vllm::DESKTOP_PORT, local: 6081 },
+            ForwardedPort { remote: vllm::VLLM_PORT, local: 8000 },
+        ];
+        let dto = r.to_dto();
+        let conn = dto.connection.unwrap();
+        assert_eq!(conn.public_ip, "127.0.0.1");
+        assert_eq!(conn.vnc_port, 6081);
+        assert_eq!(dto.vllm_url.as_deref(), Some("http://localhost:8000"));
+    }
+
+    #[test]
+    fn cpu_rentals_still_connect_to_the_public_ip() {
+        let mut r = record(RentalStatus::Running);
+        r.public_ip = Some("203.0.113.7".into());
+        r.vnc_password = Some("pw".into());
+        let conn = r.to_dto().connection.unwrap();
+        assert_eq!(conn.public_ip, "203.0.113.7");
+        assert_eq!(conn.vnc_port, aws::network::NOVNC_PORT as u16);
+    }
+
+    #[test]
+    fn a_rental_is_expired_only_past_its_time_limit() {
+        assert!(!is_expired(None));
+        assert!(!is_expired(Some(&gpu_info(60))));
+        assert!(is_expired(Some(&gpu_info(-5))));
+    }
+
+    #[test]
+    fn old_records_without_gpu_fields_still_load() {
+        let json = serde_json::to_value(record(RentalStatus::Running)).unwrap();
+        let mut obj = json.as_object().unwrap().clone();
+        obj.remove("gpu");
+        obj.remove("autoStopped");
+        obj.remove("auto_stopped");
+        let loaded: RentalRecord = serde_json::from_value(serde_json::Value::Object(obj)).unwrap();
+        assert!(loaded.gpu.is_none());
+        assert!(!loaded.auto_stopped);
     }
 
     #[test]
