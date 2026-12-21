@@ -23,9 +23,9 @@ const PROGRESSION: RentalStatus[] = [
 type Listener = (rental: Rental) => void;
 
 const MOCK_INSTANCE_TYPES: InstanceTypeOption[] = [
-  { instanceType: "c8i-flex.xlarge", vcpus: 4, memoryGib: 8, hourlyUsd: 0.18, priceSource: "fallback" },
-  { instanceType: "m8i-flex.xlarge", vcpus: 4, memoryGib: 16, hourlyUsd: 0.22, priceSource: "fallback" },
-  { instanceType: "m8i-flex.2xlarge", vcpus: 8, memoryGib: 32, hourlyUsd: 0.42, priceSource: "fallback" },
+  { instanceType: "c8i-flex.xlarge", vcpus: 4, memoryGib: 8, hourlyUsd: 0.18, priceSource: "fallback", gpu: null, ebsUsdPerGbHour: 0.00011 },
+  { instanceType: "m8i-flex.xlarge", vcpus: 4, memoryGib: 16, hourlyUsd: 0.22, priceSource: "fallback", gpu: null, ebsUsdPerGbHour: 0.00011 },
+  { instanceType: "m8i-flex.2xlarge", vcpus: 8, memoryGib: 32, hourlyUsd: 0.42, priceSource: "fallback", gpu: null, ebsUsdPerGbHour: 0.00011 },
 ];
 
 // In-memory storage, mirroring the PRD §19 note that the real backend also

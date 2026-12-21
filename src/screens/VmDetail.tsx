@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRentalState } from "../state/RentalContext";
 import { isLive } from "../state/rentalReducer";
 import { RentalStateChecklist } from "../components/RentalStateChecklist";
+import { GpuPanel } from "../components/GpuPanel";
 import { RemoteDesktopPanel } from "../components/RemoteDesktopPanel";
 import { TerminalPanel } from "../components/TerminalPanel";
 import { ProvisioningLogPanel } from "../components/ProvisioningLogPanel";
@@ -17,13 +18,14 @@ import { ProviderLogo } from "../ui/ProviderLogo";
 import { UnderlineTabs } from "../ui/Tabs";
 import { RentalStatus, type Rental } from "../types/rental";
 
-type Tab = "progress" | "desktop" | "terminal";
+type Tab = "progress" | "desktop" | "terminal" | "vllm";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "progress", label: "Progress" },
   { id: "desktop", label: "Desktop" },
   { id: "terminal", label: "Terminal" },
 ];
+const GPU_TAB: { id: Tab; label: string } = { id: "vllm", label: "vLLM" };
 
 function statusBadge(status: RentalStatus): { label: string; tone: Tone } {
   switch (status) {
@@ -70,6 +72,8 @@ export function VmDetail({ rental, visible }: { rental: Rental; visible: boolean
     setTab("progress");
   }
 
+  const isGpu = rental.gpu != null;
+  const tabs = isGpu ? [...TABS, GPU_TAB] : TABS;
   const badge = statusBadge(rental.status);
   const conn = rental.connection;
 
@@ -86,6 +90,7 @@ export function VmDetail({ rental, visible }: { rental: Rental; visible: boolean
             <p className="font-mono text-mono-sm tabular-nums text-light-on-surface-variant">
               {rental.machineProfile}
               {conn && ` · vnc://${conn.publicIp}:${conn.vncPort}`}
+              {isGpu && rental.vllmUrl && ` · vLLM ${rental.vllmUrl}`}
               {rental.startedAt && (
                 <>
                   {" · "}
@@ -123,7 +128,7 @@ export function VmDetail({ rental, visible }: { rental: Rental; visible: boolean
       <div className="flex flex-none items-center justify-between border-b border-light-outline-variant">
         <UnderlineTabs
           label="Rental view"
-          items={TABS.map((t) => ({ ...t, disabled: t.id !== "progress" && !live }))}
+          items={tabs.map((t) => ({ ...t, disabled: t.id !== "progress" && !live }))}
           value={tab}
           onChange={selectTab}
         />
@@ -138,7 +143,7 @@ export function VmDetail({ rental, visible }: { rental: Rental; visible: boolean
         className="min-h-0 flex-1 flex-col gap-gutter-md overflow-y-auto rounded-lg border border-light-outline-variant bg-light-surface-container-lowest p-gutter-lg"
         style={{ display: tab === "progress" ? "flex" : "none" }}
       >
-        <RentalStateChecklist status={rental.status} rentalId={rental.id} />
+        <RentalStateChecklist status={rental.status} rentalId={rental.id} gpu={isGpu} />
         {rental.status === RentalStatus.FAILED && (
           <>
             {rental.error && <p className="text-body-sm text-error">{rental.error}</p>}
@@ -171,6 +176,11 @@ export function VmDetail({ rental, visible }: { rental: Rental; visible: boolean
       <div className="min-h-0 flex-1 flex-col" style={{ display: tab === "terminal" ? "flex" : "none" }}>
         {terminalOpened && <TerminalPanel rentalId={rental.id} onClose={closeTerminal} />}
       </div>
+      {isGpu && (
+        <div className="min-h-0 flex-1 flex-col" style={{ display: tab === "vllm" ? "flex" : "none" }}>
+          {live && <GpuPanel rental={rental} />}
+        </div>
+      )}
       {capOpen && (
         <SpendCapModal
           rental={rental}

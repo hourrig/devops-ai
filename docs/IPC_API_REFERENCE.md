@@ -53,12 +53,20 @@ Deletes the keyring entry (best-effort) and removes the account from `accounts.j
 | | |
 |---|---|
 | **Rust fn** | `commands/rentals.rs` |
-| **Params** | `account_id: String, machine_profile: String, project_name: String, vm_username: String, vm_password: String, github_repo: Option<GithubRepoSelection>, ides: Vec<Ide>, tools: Vec<ToolRequirement>` |
+| **Params** | `account_id: String, machine_profile: String, project_name: String, vm_username: String, vm_password: String, github_repo: Option<GithubRepoSelection>, ides: Vec<Ide>, tools: Vec<ToolRequirement>, gpu: Option<GpuRentalRequest>` |
 | **Returns** | `Result<RentalDto, String>` |
 | **Frontend call site** | `src/services/awsRentalService.ts: AwsRentalService.createRental(req)` |
 | **Used by** | `HomeScreen.tsx` "START RENTING" button |
 
 `machine_profile` is the EC2 instance type picked from `list_instance_types`. `provision` re-checks it with `DescribeInstanceTypes` and fails the rental if the type can't run the emulator. The instance launches with nested virtualization enabled.
+
+`gpu` is set when `machine_profile` is a single-GPU G5/G6 size (the picker marks those with a `gpu` object). `GpuRentalRequest` is `{ model, timeLimitMinutes, volumeGb, hfToken?, useSavedToken, rememberToken }`; it is validated before anything is created (`vllm::GpuRentalRequest::validate`: model id charset, 15 min to 24 h, 150 to 1000 GB, token shape). A GPU rental differs from a CPU one in these ways:
+
+- It boots the latest Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) instead of stock Ubuntu, with the requested root disk (at least the image's snapshot size), and no nested virtualization.
+- Before any resource is created, the "Running On-Demand G and VT instances" vCPU quota (`L-DB2E81BA`) is read. If it is too low the rental fails with an explanation and a link to the request page. If the quota can't be read, AWS's own `VcpuLimitExceeded` at launch gets the same message.
+- The security group opens only port 22 to the caller's IP. The desktop and vLLM are reached through an SSH tunnel (see below).
+- The instance is launched with `InstanceInitiatedShutdownBehavior=terminate`, and the playbook's first task arms `shutdown -h +N` on the VM, so it ends at the time limit even if the app is closed.
+- The playbook adds an `[vllm]` phase: `uv`, a Python 3.12 environment, a pinned vLLM and a systemd service on the VM's `127.0.0.1:8000`. The Hugging Face token is passed in a private vars file (mode 0600, deleted after the run), never in the logged playbook.
 
 Rejects the call up front if any of `tools` fails `toolchain::validate` (tool not in the allowlist, or a version outside `[A-Za-z0-9._+-]{1,40}`) — README text is untrusted and ends up in the generated playbook. Otherwise creates a `RentalRecord` (status `REQUESTED`), inserts it into the in-memory map, and returns its DTO **immediately** — then spawns `rentals::provision(...)` as a detached background task that does the actual AWS work. See [`RENTAL_LIFECYCLE.md`](RENTAL_LIFECYCLE.md) for the full provisioning sequence.
 
@@ -160,12 +168,24 @@ Fetches `project_kind::MARKER_FILES` ∪ `toolchain::TOOLCHAIN_FILES` concurrent
 
 The confirmed list is passed to `start_rental` and installed on the VM by mise, as the Ansible `toolchain` phase that runs after the repo clone.
 
+### GPU and vLLM commands
+
+| Command | Params | Returns | Notes |
+|---|---|---|---|
+| `extend_rental` | `id: String, minutes: u32` | `Result<RentalDto, String>` | Re-arms the VM's shutdown timer (`shutdown -c; shutdown -h +N` over SSH) and moves `gpu.expiresAt`. At most 24 h from now. |
+| `vllm_status` | `id: String` | `Result<VllmStatus { state, url }, String>` | `state` is `starting` (downloading or loading the model), `ready`, `stopped` or `failed`. Ready means `GET /v1/models` answered through the tunnel; otherwise `systemctl is-active rdm-vllm` decides. |
+| `vllm_control` | `id: String, action: "start" \| "stop" \| "restart"` | `Result<(), String>` | Runs `sudo systemctl <action> rdm-vllm` over SSH. |
+| `vllm_logs` | `id: String, lines: Option<u32>` | `Result<String, String>` | The service's journal, 10 to 1000 lines. |
+| `has_saved_hf_token` / `forget_hf_token` | none | `bool` / `()` | The saved Hugging Face token lives in the OS keyring only. |
+
+`RentalDto` gains `gpu` (`{ model, timeLimitMinutes, volumeGb, expiresAt }`), `autoStopped` and `vllmUrl` (`http://localhost:<port>`). For GPU rentals `connection` points at `127.0.0.1` and the local end of the desktop tunnel instead of the public IP. `list_instance_types` options gain `gpu` (`{ name, vramGib, defaultVolumeGb }` or null) and `ebsUsdPerGbHour`.
+
 ## Non-`invoke()` bridges
 
 
 ## What is NOT IPC
 
-`RemoteDesktopPanel.tsx` connects **directly from the browser webview to the EC2 instance's public IP** over a raw WebSocket (`ws://<publicIp>:6080/`) using `@novnc/novnc`'s `RFB` client, once the rental's `connection` field is populated. This bypasses Rust entirely — it is not a Tauri command and does not appear in `generate_handler!`.
+`RemoteDesktopPanel.tsx` connects **directly from the browser webview** over a raw WebSocket (`ws://<host>:<port>/`) using `@novnc/novnc`'s `RFB` client, once the rental's `connection` field is populated. For CPU rentals the host is the EC2 instance's public IP and the port is 6080; for GPU rentals it is `127.0.0.1` and the local end of the SSH tunnel. This bypasses Rust entirely — it is not a Tauri command and does not appear in `generate_handler!`.
 
 ## Related docs
 

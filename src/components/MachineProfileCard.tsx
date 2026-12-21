@@ -18,12 +18,23 @@ function formatPrice(option: InstanceTypeOption): string {
 // Lists the instance types the selected account's region offers that can run
 // the Android emulator (backend: `list_instance_types`), cheapest first, and
 // preselects the cheapest.
-export function MachineProfileCard() {
+export function MachineProfileCard({
+  onSelectionChange,
+}: {
+  // The full option behind the selected id, so the setup screen can tell a GPU
+  // machine from a CPU one without loading the list itself.
+  onSelectionChange?: (option: InstanceTypeOption | null) => void;
+}) {
   const { state, dispatch, rentalService } = useRentalState();
   const accountId = state.selectedAccountId;
   const [options, setOptions] = useState<InstanceTypeOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    onSelectionChange?.(options.find((o) => o.instanceType === state.selectedMachineProfileId) ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [options, state.selectedMachineProfileId]);
 
   useEffect(() => {
     if (!accountId) {
@@ -40,7 +51,9 @@ export function MachineProfileCard() {
         setOptions(list);
         const current = state.selectedMachineProfileId;
         if (!list.some((o) => o.instanceType === current)) {
-          dispatch({ type: "MACHINE_PROFILE_SELECTED", machineProfileId: list[0]?.instanceType ?? null });
+          // Default to the cheapest machine that is not a (pricey) GPU one.
+          const first = list.find((o) => !o.gpu) ?? list[0];
+          dispatch({ type: "MACHINE_PROFILE_SELECTED", machineProfileId: first?.instanceType ?? null });
         }
       })
       .catch((err: unknown) => {
@@ -67,7 +80,7 @@ export function MachineProfileCard() {
         </p>
       ) : loading ? (
         <p className="text-body-sm text-light-on-surface-variant">
-          Loading machines that can run the Android emulator…
+          Loading machines…
         </p>
       ) : error ? (
         <p className="text-body-sm text-error">Could not load machines: {error}</p>
@@ -77,11 +90,18 @@ export function MachineProfileCard() {
           aria-label="Machine"
           className="max-h-80 divide-y divide-light-outline-variant overflow-y-auto rounded border border-light-outline-variant"
         >
-          {options.map((option) => {
+          {[...options.filter((o) => !o.gpu), ...options.filter((o) => o.gpu)].map((option, index, all) => {
             const selected = option.instanceType === state.selectedMachineProfileId;
+            const firstGpu = option.gpu != null && (index === 0 || all[index - 1].gpu == null);
             return (
+              <div key={option.instanceType}>
+              {firstGpu && (
+                <p className="bg-light-surface-container px-gutter-md py-gutter-xs text-label-md text-light-on-surface-variant">
+                  GPU machines · run vLLM. The desktop is drawn by the CPU, so it suits terminals,
+                  editors and a browser, not 3D or video.
+                </p>
+              )}
               <label
-                key={option.instanceType}
                 className={cx(
                   "flex cursor-pointer items-center justify-between gap-gutter-md px-gutter-md py-gutter-sm transition-colors duration-100",
                   selected
@@ -107,7 +127,9 @@ export function MachineProfileCard() {
                   <div className="flex flex-col">
                     <span className="font-mono text-mono-md">{option.instanceType}</span>
                     <span className="text-label-sm text-light-on-surface-variant">
-                      {PROVIDER_NAMES.aws}
+                      {option.gpu
+                        ? `${option.gpu.name} · ${formatMemory(option.gpu.vramGib)} GB VRAM`
+                        : PROVIDER_NAMES.aws}
                     </span>
                   </div>
                 </div>
@@ -117,6 +139,7 @@ export function MachineProfileCard() {
                   <span className="min-w-20 text-right font-medium">{formatPrice(option)}</span>
                 </div>
               </label>
+              </div>
             );
           })}
         </div>

@@ -112,6 +112,10 @@ Security posture baked into this diagram:
 - SSH access is **keypair-only** — the app generates a fresh Ed25519 keypair per rental, imports it as the EC2 key pair, and never enables password authentication. The private key lives only in the OS keyring, materialized to a `0600` file just before each use and deleted immediately after.
 - AWS credentials are always the explicit key pair from the app's own account vault — the default SDK credential chain (env vars, `~/.aws/*`) is never consulted.
 
+## GPU rentals and the SSH tunnel
+
+Single-GPU G5/G6 machines run vLLM. They boot the AWS Deep Learning AMI (NVIDIA driver preinstalled), open only port 22 to the caller, and are reached through `ssh::tunnel`: one long-lived `russh` connection forwards the VM's noVNC (6080) and vLLM (8000) ports to `127.0.0.1` ports on the user's computer. The VM powers itself off at a time limit set at start, enforced by a `shutdown` timer on the VM and `InstanceInitiatedShutdownBehavior=terminate`. The GPU speeds up vLLM only; the XFCE desktop is still drawn by the CPU. CPU rentals are unchanged and still use the public noVNC port.
+
 ## Why no Go backend?
 
 The PRD's 3-tier design (Tauri app ↔ Go backend ↔ Go `rental-agent`) was the intended end-state, but the current implementation took a shortcut for the MVP: fold the backend responsibilities (Rental API, AWS EC2 management, machine state, security) directly into the Rust layer that ships inside the Tauri app. This works because there's exactly one desktop client and no need for a shared/multi-user backend yet. See [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) for the milestone-by-milestone comparison against the PRD.

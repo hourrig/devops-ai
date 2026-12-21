@@ -69,3 +69,18 @@ describe("getChecklistSteps", () => {
     expect(steps.map((s) => s.state)).toEqual(["done", "done", "done", "done", "current"]);
   });
 });
+
+describe("getChecklistSteps for GPU rentals", () => {
+  it("adds an Installing vLLM step after the desktop step", () => {
+    const steps = getChecklistSteps(RentalStatus.PROVISIONING, "vllm", true);
+    expect(steps.map((s) => s.label)).toContain("Installing vLLM");
+    const labels = steps.map((s) => s.label);
+    expect(labels.indexOf("Installing vLLM")).toBe(labels.indexOf("Setting up desktop & VNC") + 1);
+    expect(steps.find((s) => s.label === "Installing vLLM")?.state).toBe("current");
+  });
+
+  it("leaves CPU rentals without the vLLM step", () => {
+    const steps = getChecklistSteps(RentalStatus.PROVISIONING, "desktop");
+    expect(steps.map((s) => s.label)).not.toContain("Installing vLLM");
+  });
+});

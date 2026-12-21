@@ -138,6 +138,31 @@ sequenceDiagram
     Note over Rec: Same cleanup() function is shared with\nthe explicit Stop path — nothing billed\nor exposed is ever left behind.
 ```
 
+## GPU rentals
+
+A GPU rental follows the same states, with these differences (details in the `start_rental` entry of [`IPC_API_REFERENCE.md`](IPC_API_REFERENCE.md)):
+
+```mermaid
+sequenceDiagram
+    participant UI
+    participant Rust as rentals::provision
+    participant AWS
+    participant VM
+    UI->>Rust: start_rental(gpu: model, time limit, disk)
+    Rust->>AWS: read G/VT vCPU quota (fail early, nothing created)
+    Rust->>AWS: resolve Deep Learning GPU AMI, create SG (port 22 only), key pair
+    Rust->>AWS: RunInstances (terminate on shutdown)
+    Rust->>VM: Ansible: arm shutdown timer, desktop on localhost, vLLM service
+    Rust->>VM: open SSH tunnel (desktop 6080, vLLM 8000) on 127.0.0.1
+    Rust-->>UI: RUNNING (vLLM may still be downloading the model)
+    Note over VM: at the time limit the VM shuts down and is terminated
+    Rust->>AWS: next reconcile: delete SG and key pair, mark RELEASED + autoStopped
+```
+
+- **Auto-stop:** the limit is enforced by the VM's own `shutdown` timer, so it holds with the app closed or the laptop asleep. While the app runs, it re-checks the rental two minutes after the limit. If the app was closed, `reconcile` does it at the next launch. An instance that is gone after its limit is released with `autoStopped: true`, not failed. Extending re-arms the timer over SSH.
+- **Tunnel:** one SSH connection with keepalives every 15 s. It reconnects when it drops and is reopened by `reconcile` after an app restart. If a local port is taken, a free one is used and `vllmUrl` shows the real one.
+- **Stop Renting** still terminates the instance and deletes its disk and security group and key pair, so downloaded models are gone.
+
 ## Frontend checklist mapping
 
 `src/lib/rentalChecklist.ts` maps each `RentalStatus` to a 5-step UI checklist (`Finding machine → Creating VM → Booting Ubuntu → Connecting to remote machine → Preparing workspace`), rendered by `RentalStateChecklist.tsx`. `RUNNING`/`STOPPING`/`RELEASED` show all steps done; `FAILED` flags the first step as errored (the UI can't know which real backend step failed, so it doesn't attempt to guess beyond that).

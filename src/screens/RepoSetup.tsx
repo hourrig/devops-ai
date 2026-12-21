@@ -1,5 +1,12 @@
 import { useState } from "react";
 import { MachineProfileCard } from "../components/MachineProfileCard";
+import {
+  GpuSettingsCard,
+  INITIAL_GPU_SETTINGS,
+  gpuSettingsValid,
+  toGpuRequest,
+  type GpuSettings,
+} from "../components/GpuSettingsCard";
 import { IdePicker } from "../components/IdePicker";
 import { ToolchainPicker } from "../components/ToolchainPicker";
 import { AccountPicker } from "../components/AccountPicker";
@@ -12,12 +19,15 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { cx } from "../ui/cx";
-import type { CreateRentalRequest } from "../types/rental";
+import type { CreateRentalRequest, InstanceTypeOption } from "../types/rental";
 
 // Detail pane for a repo with no rental yet: configure and start one.
 export function RepoSetup({ onOpenAccounts }: { onOpenAccounts: () => void }) {
   const { state, dispatch, rentalService } = useRentalState();
   const [starting, setStarting] = useState(false);
+  const [machine, setMachine] = useState<InstanceTypeOption | null>(null);
+  const [gpuSettings, setGpuSettings] = useState<GpuSettings>(INITIAL_GPU_SETTINGS);
+  const gpuMachine = machine?.gpu ? machine : null;
   const selection = state.selectedGithubRepo;
   const local = state.selectedLocalProject;
   if (!selection && !local) return null;
@@ -29,6 +39,7 @@ export function RepoSetup({ onOpenAccounts }: { onOpenAccounts: () => void }) {
     state.selectedAccountId !== null &&
     state.selectedMachineProfileId !== null &&
     hasVmCredentials &&
+    (!gpuMachine || gpuSettingsValid(gpuSettings)) &&
     !starting;
 
   async function handleStartRenting() {
@@ -52,6 +63,7 @@ export function RepoSetup({ onOpenAccounts }: { onOpenAccounts: () => void }) {
       localProject: local ?? undefined,
       ides: state.selectedIdes,
       tools: state.selectedTools,
+      gpu: gpuMachine ? toGpuRequest(gpuSettings) : undefined,
     };
 
     setStarting(true);
@@ -91,7 +103,10 @@ export function RepoSetup({ onOpenAccounts }: { onOpenAccounts: () => void }) {
         <IdePicker />
         <ToolchainPicker />
         <AccountPicker onManageAccounts={onOpenAccounts} />
-        <MachineProfileCard />
+        <MachineProfileCard onSelectionChange={setMachine} />
+        {gpuMachine && (
+          <GpuSettingsCard option={gpuMachine} settings={gpuSettings} onChange={setGpuSettings} />
+        )}
 
         <Card className="gap-gutter-md">
           <div className="flex flex-wrap items-end justify-between gap-gutter-md">

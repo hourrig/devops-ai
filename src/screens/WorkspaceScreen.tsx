@@ -1,5 +1,6 @@
 import { AddProjectModal } from "../components/AddProjectModal";
 import { AppHeader } from "../components/AppHeader";
+import { AutoStoppedBanner } from "../components/AutoStoppedBanner";
 import { Sidebar } from "../components/Sidebar";
 import { useState } from "react";
 import { useRentalState } from "../state/RentalContext";
@@ -30,6 +31,10 @@ export function WorkspaceScreen({ onOpenAccounts }: { onOpenAccounts: () => void
       <div className="flex min-h-0 flex-1">
         <Sidebar onAddProject={() => setAddOpen(true)} />
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-gutter-lg">
+        <AutoStoppedBanner
+          rentals={Object.values(state.rentals)}
+          onDismiss={(rentalId) => dispatch({ type: "RENTAL_REMOVED", rentalId })}
+        />
         {Object.values(state.rentals)
           .filter((r) => r.status !== RentalStatus.RELEASED)
           .map((rental) => (

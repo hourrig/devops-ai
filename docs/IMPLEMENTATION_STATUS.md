@@ -24,6 +24,12 @@
 | **x11vnc** as the VNC server | **TigerVNC (`vncserver`)** is used instead; behavior is equivalent for this use case. |
 | PostgreSQL "not required until persistence becomes necessary" | Still true — rentals remain a pure in-memory `HashMap`. Accounts, unlike the PRD's silence on the topic, **do** persist (JSON file + OS keyring), since account management wasn't explicitly scoped by the PRD but was needed to actually drive AWS. |
 
+## GPU rentals (vLLM)
+
+Done: single-GPU G5/G6 machines in the picker (GPU model, VRAM, price), the Deep Learning AMI, a configurable disk, an up-front vCPU quota check with a link to request an increase, vLLM in its own Python 3.12 environment as a systemd service, SSH tunnels for the desktop and vLLM (port 22 is the only open port), a required time limit enforced on the VM with extend, auto-stopped rentals shown as such, and vLLM start/stop/restart/status/logs in the app.
+
+Not done, by design: other GPU providers, multi-GPU serving, a GPU-accelerated desktop, keeping models between rentals, and an optional tunnel for an external VNC client (5901). CPU rentals still use the public noVNC port; moving them onto the tunnel is a follow-up. Not yet verified against real AWS GPU instances, which needs a G/VT vCPU quota and costs money; the unit tests cover the GPU check, the quota message, the playbook text, the tunnel port picker and the record/DTO mapping, but not a real launch.
+
 ## Other known limitations (found during codebase review, not in the PRD)
 
 - **No rental persistence/recovery.** If the app is closed or crashes while a rental is `RUNNING`, the in-memory record is lost — the EC2 instance and its security group keep running/costing money with no record in the app to stop them. There's no reconciliation against AWS on next launch.
