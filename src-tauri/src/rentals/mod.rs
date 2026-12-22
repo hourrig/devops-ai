@@ -516,13 +516,28 @@ pub async fn provision(
         }
     };
 
-    let (vpc_id, subnet_id) = match aws::network::resolve_default_vpc_and_subnet(&ec2).await {
+    let (vpc_id, subnets) = match aws::network::resolve_default_vpc_and_subnets(&ec2).await {
         Ok(v) => v,
         Err(e) => {
             set_failed(&app, &id, e).await;
             return;
         }
     };
+    // Without permission for this lookup, every subnet is tried in turn.
+    let offered_zones = aws::instance_types::zones_offering(&ec2, &instance_type)
+        .await
+        .map_err(|e| eprintln!("rental {id}: {e}"))
+        .ok();
+    let subnets = aws::network::in_offered_zones(subnets, offered_zones.as_deref());
+    if subnets.is_empty() {
+        set_failed(
+            &app,
+            &id,
+            aws::instance::explain_no_zone(&instance_type, &account.region),
+        )
+        .await;
+        return;
+    }
 
     let caller_ip = match aws::network::lookup_caller_ip().await {
         Ok(v) => v,
@@ -630,18 +645,37 @@ pub async fn provision(
 
     let vnc_password = ssh::generate_vnc_password();
 
-    let instance_id = match aws::instance::launch_instance(
-        &ec2,
-        &ami_id,
-        &root_device_name,
-        volume_gb,
+    let is_gpu = gpu_request.is_some();
+    let launch = |subnet: aws::network::LaunchSubnet| {
+        let (app, ec2, id) = (&app, &ec2, &id);
+        let (ami_id, root_device_name) = (&ami_id, &root_device_name);
+        let (instance_type, key_pair_name) = (&instance_type, &key_pair_name);
+        let security_group_id = &security_group_id;
+        async move {
+            let line = format!("Launching {instance_type} in {}", subnet.zone);
+            let _ = app.emit(&format!("rental://{id}/log"), &line);
+            append_log_line(app, id, line).await;
+            aws::instance::launch_instance(
+                ec2,
+                ami_id,
+                root_device_name,
+                volume_gb,
+                instance_type,
+                !is_gpu,
+                is_gpu,
+                &subnet.subnet_id,
+                security_group_id,
+                id,
+                key_pair_name,
+            )
+            .await
+        }
+    };
+    let instance_id = match aws::instance::launch_in_first_working_zone(
+        &subnets,
         &instance_type,
-        gpu_request.is_none(),
-        gpu_request.is_some(),
-        &subnet_id,
-        &security_group_id,
-        &id,
-        &key_pair_name,
+        &account.region,
+        launch,
     )
     .await
     {
