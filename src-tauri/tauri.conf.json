@@ -34,6 +34,11 @@
     "resources": {
       "resources/ansible": "ansible"
     },
+    "linux": {
+      "deb": {
+        "depends": ["ansible-core | ansible"]
+      }
+    },
     "createUpdaterArtifacts": true
   },
   "plugins": {
