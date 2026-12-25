@@ -1,3 +1,5 @@
+pub mod setup;
+
 use crate::project_kind::Ide;
 use crate::toolchain::ToolRequirement;
 use serde::Deserialize;
@@ -6,7 +8,6 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
 
 /// A GitHub repo to clone onto the instance, resolved the same way the old
 /// cloud-init `CloneSpec` was — see `rentals::provision`.
@@ -74,17 +75,18 @@ fn hash_password(password: &str) -> Result<String, String> {
     Ok(hash.as_str().to_string())
 }
 
-/// Fails fast, before any AWS spend, if Ansible isn't on PATH.
+/// Fails fast, before any AWS spend, if Ansible can't be run. Looks in the
+/// usual install locations too, not only the inherited `PATH`.
 pub async fn preflight() -> Result<(), String> {
-    let status = Command::new("ansible-playbook")
+    let status = setup::command("ansible-playbook")
         .arg("--version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .await
         .map_err(|_| {
-            "ansible-playbook not found on PATH — install Ansible (e.g. `brew install ansible` \
-             or `pipx install ansible-core`) before renting a machine"
+            "ansible-playbook not found — install Ansible (the app offers to do it on launch, or \
+             run `brew install ansible` / `pipx install ansible-core`) before renting a machine"
                 .to_string()
         })?;
     if !status.success() {
@@ -959,7 +961,7 @@ pub async fn provision(params: ProvisionParams<'_>) -> Result<(), String> {
         write_private_file(&vars_path, &serde_json::json!({ "hf_token": token }).to_string())?;
     }
 
-    let mut command = Command::new("ansible-playbook");
+    let mut command = setup::command("ansible-playbook");
     command.arg("-i").arg(&inventory_path).arg(&playbook_path);
     if hf_token.is_some() {
         command.arg("-e").arg(format!("@{}", vars_path.display()));

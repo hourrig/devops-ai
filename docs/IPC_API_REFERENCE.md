@@ -191,3 +191,11 @@ The confirmed list is passed to `start_rental` and installed on the VM by mise, 
 
 - [`DOMAIN_MODEL.md`](DOMAIN_MODEL.md) — the `CloudAccount`/`ProjectInfo`/`RentalDto` types these commands exchange
 - [`RENTAL_LIFECYCLE.md`](RENTAL_LIFECYCLE.md) — sequence diagrams showing these commands in context
+
+### `check_ansible`
+
+Takes no arguments. Returns `AnsibleStatus` (`installed`, `version`, `path`, `installCommand`, `manualHint`). Searches the inherited `PATH` plus `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`, because apps launched from Finder or a desktop menu often lack them. `installCommand` is what `install_ansible` would run, or `null` when no supported installer is present.
+
+### `install_ansible`
+
+Takes no arguments. Runs the platform installer (`brew install ansible` on macOS; `pkexec apt-get|dnf|pacman install ansible-core`, else `pipx install ansible-core`, on Linux), emits each output line as an `ansible-setup://log` event, and returns the fresh `AnsibleStatus`. Only the "Install for me" button calls it.

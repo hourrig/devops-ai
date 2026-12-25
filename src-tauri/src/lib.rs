@@ -12,6 +12,7 @@ mod vllm;
 use commands::accounts::{
     add_cloud_account, delete_cloud_account, list_cloud_accounts, AccountsFileLock,
 };
+use commands::ansible_setup::{check_ansible, install_ansible};
 use commands::github::{
     delete_github_account, detect_github_project, get_github_link_status, link_github_account,
     list_github_accounts, list_github_repos,
@@ -84,6 +85,8 @@ pub fn run() {
             vllm_logs,
             has_saved_hf_token,
             forget_hf_token,
+            check_ansible,
+            install_ansible,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
