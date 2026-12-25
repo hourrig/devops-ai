@@ -1,5 +1,6 @@
 use aws_sdk_ec2::types::{
-    ArchitectureType, Filter, InstanceType, InstanceTypeInfo, SupportedAdditionalProcessorFeature,
+    ArchitectureType, Filter, InstanceType, InstanceTypeInfo, LocationType,
+    SupportedAdditionalProcessorFeature,
 };
 use aws_sdk_ec2::Client;
 use futures::stream::{self, StreamExt};
@@ -212,6 +213,37 @@ pub async fn gpu_vcpus(ec2: &Client, instance_type: &str) -> Result<i32, String>
             format!("Instance type {instance_type} is not a supported single-GPU G5/G6 size")
         })?;
     Ok(info.v_cpu_info().and_then(|v| v.default_v_cpus()).unwrap_or(0))
+}
+
+/// The availability zones of the client's region that offer this type. AWS
+/// doesn't stock every type in every zone, so launching into an arbitrary
+/// subnet can be refused.
+pub async fn zones_offering(ec2: &Client, instance_type: &str) -> Result<Vec<String>, String> {
+    let mut pages = ec2
+        .describe_instance_type_offerings()
+        .location_type(LocationType::AvailabilityZone)
+        .filters(
+            Filter::builder()
+                .name("instance-type")
+                .values(instance_type)
+                .build(),
+        )
+        .into_paginator()
+        .send();
+
+    let mut zones = Vec::new();
+    while let Some(page) = pages.next().await {
+        let page =
+            page.map_err(|e| format!("Could not look up zones for {instance_type}: {e:?}"))?;
+        zones.extend(
+            page.instance_type_offerings()
+                .iter()
+                .filter_map(|o| o.location())
+                .map(str::to_string),
+        );
+    }
+    zones.sort_unstable();
+    Ok(zones)
 }
 
 #[cfg(test)]

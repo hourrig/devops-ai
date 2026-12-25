@@ -60,10 +60,11 @@ sequenceDiagram
     Eng->>Eng: status → PROVISIONING
     Eng->>AWS: is_emulator_capable (describe_instance_types)
     Eng->>AWS: build_sdk_config + resolve_ubuntu_ami (SSM)
-    Eng->>AWS: resolve_default_vpc_and_subnet
+    Eng->>AWS: resolve_default_vpc_and_subnets (one per zone)
+    Eng->>AWS: zones_offering (describe_instance_type_offerings)
     Eng->>AWS: lookup_caller_ip (checkip.amazonaws.com)
     Eng->>AWS: create_scoped_security_group (port 6080, caller /32)
-    Eng->>AWS: launch_instance (run_instances, nested virtualization on)
+    Eng->>AWS: launch_instance (run_instances, nested virtualization on),\nnext zone if one is unsupported or full
     AWS-->>VM: instance created, cloud-init runs
     Eng->>AWS: wait_for_running (poll describe_instances)
     AWS-->>Eng: Running + public IP
