@@ -2,10 +2,8 @@ import { useState } from "react";
 import { MachineProfileCard } from "../components/MachineProfileCard";
 import {
   GpuSettingsCard,
-  INITIAL_GPU_SETTINGS,
   gpuSettingsValid,
   toGpuRequest,
-  type GpuSettings,
 } from "../components/GpuSettingsCard";
 import { IdePicker } from "../components/IdePicker";
 import { ToolchainPicker } from "../components/ToolchainPicker";
@@ -26,7 +24,7 @@ export function RepoSetup({ onOpenAccounts }: { onOpenAccounts: () => void }) {
   const { state, dispatch, rentalService } = useRentalState();
   const [starting, setStarting] = useState(false);
   const [machine, setMachine] = useState<InstanceTypeOption | null>(null);
-  const [gpuSettings, setGpuSettings] = useState<GpuSettings>(INITIAL_GPU_SETTINGS);
+  const { gpuSettings } = state;
   const gpuMachine = machine?.gpu ? machine : null;
   const selection = state.selectedGithubRepo;
   const local = state.selectedLocalProject;
@@ -105,7 +103,11 @@ export function RepoSetup({ onOpenAccounts }: { onOpenAccounts: () => void }) {
         <AccountPicker onManageAccounts={onOpenAccounts} />
         <MachineProfileCard onSelectionChange={setMachine} />
         {gpuMachine && (
-          <GpuSettingsCard option={gpuMachine} settings={gpuSettings} onChange={setGpuSettings} />
+          <GpuSettingsCard
+            option={gpuMachine}
+            settings={gpuSettings}
+            onChange={(settings) => dispatch({ type: "GPU_SETTINGS_CHANGED", settings })}
+          />
         )}
 
         <Card className="gap-gutter-md">

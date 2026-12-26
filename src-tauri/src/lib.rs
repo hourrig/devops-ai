@@ -2,6 +2,7 @@ mod ansible;
 mod aws;
 mod commands;
 mod github;
+mod hf;
 mod project_kind;
 mod rentals;
 mod ssh;
@@ -16,6 +17,11 @@ use commands::ansible_setup::{check_ansible, install_ansible};
 use commands::github::{
     delete_github_account, detect_github_project, get_github_link_status, link_github_account,
     list_github_accounts, list_github_repos,
+};
+use commands::llm::{
+    add_hf_account, aws_llm_chat, delete_hf_account, hf_active_jobs, hf_hardware, hf_llm_chat, hf_llm_logs,
+    hf_llm_start, hf_llm_status, hf_llm_stop, hf_video_download, hf_video_status,
+    hf_video_submit, list_hf_accounts, search_models,
 };
 use commands::projects::{
     detect_local_project, preview_local_sync_back, sync_local_project_back,
@@ -40,6 +46,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AccountsFileLock::default())
+        .manage(hf::HfAccountsLock::default())
         .manage(RentalsState::default())
         .manage(ActualCostCache::default())
         .manage(InstanceTypesCache::default())
@@ -87,6 +94,21 @@ pub fn run() {
             forget_hf_token,
             check_ansible,
             install_ansible,
+            list_hf_accounts,
+            add_hf_account,
+            delete_hf_account,
+            search_models,
+            hf_hardware,
+            hf_llm_status,
+            hf_active_jobs,
+            hf_llm_start,
+            hf_llm_stop,
+            hf_llm_logs,
+            hf_llm_chat,
+            hf_video_submit,
+            hf_video_status,
+            hf_video_download,
+            aws_llm_chat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -45,6 +45,8 @@ export interface Rental {
   connection: RentalConnection | null;
   // Set for GPU rentals (vLLM, SSH tunnel, time limit).
   gpu?: GpuRentalInfo | null;
+  // Set for rentals that deploy an LLM project.
+  llmProjectId?: string | null;
   // The VM shut itself down at its time limit; the rental is RELEASED.
   autoStopped?: boolean;
   // `http://localhost:<port>` for the vLLM API once the SSH tunnel is up.
@@ -97,11 +99,14 @@ export interface CreateRentalRequest {
   tools: ToolRequirement[];
   // Present when the chosen machine is a GPU machine.
   gpu?: GpuRentalRequest;
+  llmProjectId?: string;
 }
 
 // Mirrors the Rust `GpuRentalRequest`.
 export interface GpuRentalRequest {
   model: string;
+  // What the model does, as Hugging Face lists it.
+  task?: string;
   timeLimitMinutes: number;
   volumeGb: number;
   // A Hugging Face token typed for this rental (gated models).

@@ -6,8 +6,7 @@ import {
   rentalReducer,
   rentalRepoKey,
   repoKey,
-  type AppState,
-} from "./rentalReducer";
+  type AppState, type AppAction } from "./rentalReducer";
 import { RentalStatus, type Rental } from "../types/rental";
 import type { GithubRepo } from "../types/github";
 
@@ -304,5 +303,79 @@ describe("machine selection", () => {
       rentalReducer(state, { type: "ACCOUNT_SELECTED", accountId: "acct-2" })
         .selectedMachineProfileId,
     ).toBeNull();
+  });
+});
+
+describe("Hugging Face account selection", () => {
+  it("keeps the AWS choice and is cleared by picking an AWS account", () => {
+    let state = rentalReducer(initial(), { type: "ACCOUNT_SELECTED", accountId: "acct-1" });
+    state = rentalReducer(state, { type: "HF_ACCOUNT_SELECTED", accountId: "hf-1" });
+    expect(state.selectedAccountId).toBe("acct-1");
+    expect(state.selectedHfAccountId).toBe("hf-1");
+    state = rentalReducer(state, { type: "ACCOUNT_SELECTED", accountId: "acct-1" });
+    expect(state.selectedHfAccountId).toBeNull();
+  });
+
+  it("is remembered for each project separately", () => {
+    const first: AppAction = { type: "LOCAL_PROJECT_SELECTED", project: { path: "/a", name: "a" } };
+    const second: AppAction = { type: "LOCAL_PROJECT_SELECTED", project: { path: "/b", name: "b" } };
+    let state = rentalReducer(initial(), first);
+    state = rentalReducer(state, { type: "HF_ACCOUNT_SELECTED", accountId: "hf-1" });
+    state = rentalReducer(state, second);
+    expect(state.selectedHfAccountId).toBeNull();
+    state = rentalReducer(state, first);
+    expect(state.selectedHfAccountId).toBe("hf-1");
+  });
+});
+
+describe("each project's setup", () => {
+  const open = (path: string): AppAction => ({
+    type: "LOCAL_PROJECT_SELECTED",
+    project: { path, name: path },
+  });
+
+  it("is restored when the project is selected again", () => {
+    let state = rentalReducer(initial(), open("/a"));
+    state = rentalReducer(state, { type: "ACCOUNT_SELECTED", accountId: "acct-a" });
+    state = rentalReducer(state, { type: "MACHINE_PROFILE_SELECTED", machineProfileId: "m8i.large" });
+    state = rentalReducer(state, {
+      type: "VM_CREDENTIALS_CHANGED",
+      vmUsername: "alice",
+      vmPassword: "pw",
+    });
+    state = rentalReducer(state, {
+      type: "LLM_SETTINGS_CHANGED",
+      settings: { llmFlavor: "h200", llmTimeLimitMinutes: 30 },
+    });
+
+    state = rentalReducer(state, open("/b"));
+    expect(state.selectedAccountId).toBeNull();
+    expect(state.selectedMachineProfileId).toBeNull();
+    expect(state.vmUsername).toBe("");
+    expect(state.llmFlavor).toBe("l40sx1");
+
+    state = rentalReducer(state, open("/a"));
+    expect(state.selectedAccountId).toBe("acct-a");
+    expect(state.selectedMachineProfileId).toBe("m8i.large");
+    expect(state.vmUsername).toBe("alice");
+    expect(state.llmFlavor).toBe("h200");
+    expect(state.llmTimeLimitMinutes).toBe(30);
+  });
+});
+
+describe("LLM projects", () => {
+  it("keep their own choices and claim their AWS rental", () => {
+    const llm: AppAction = { type: "LLM_PROJECT_SELECTED", project: { id: "p1", name: "Bot" } };
+    let state = rentalReducer(initial(), llm);
+    state = rentalReducer(state, { type: "LLM_SETTINGS_CHANGED", settings: { llmModel: "org/m" } });
+    state = rentalReducer(state, {
+      type: "LOCAL_PROJECT_SELECTED",
+      project: { path: "/a", name: "a" },
+    });
+    expect(state.selectedLlmProject).toBeNull();
+    expect(state.llmModel).toBe("");
+    state = rentalReducer(state, llm);
+    expect(state.llmModel).toBe("org/m");
+    expect(rentalRepoKey({ ...rental, githubRepo: null, llmProjectId: "p1" })).toBe("llm/p1");
   });
 });

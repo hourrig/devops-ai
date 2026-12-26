@@ -1,9 +1,10 @@
 import { cx } from "./cx";
 
-export type Provider = "aws" | "azure" | "gcp" | "e2e";
+export type Provider = "aws" | "huggingface" | "azure" | "gcp" | "e2e";
 
 export const PROVIDER_NAMES: Record<Provider, string> = {
   aws: "Amazon Web Services",
+  huggingface: "Hugging Face",
   azure: "Microsoft Azure",
   gcp: "Google Cloud",
   e2e: "E2E Networks",
@@ -16,6 +17,13 @@ function Glyph({ provider }: { provider: Provider }) {
         <>
           <path d="M6.5 14.5c3.2 2.1 7.8 2.1 11 0" stroke="#FF9900" strokeWidth="2" strokeLinecap="round" />
           <text x="4" y="11" fill="#0B0B0C" fontFamily="sans-serif" fontSize="7" fontWeight="700">AWS</text>
+        </>
+      );
+    case "huggingface":
+      return (
+        <>
+          <circle cx="12" cy="12" r="9" fill="#FFD21E" />
+          <text x="7" y="15" fill="#0B0B0C" fontFamily="sans-serif" fontSize="8" fontWeight="700">HF</text>
         </>
       );
     case "azure":

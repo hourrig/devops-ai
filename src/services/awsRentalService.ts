@@ -26,6 +26,7 @@ export class AwsRentalService implements RentalService {
       ides: req.ides,
       tools: req.tools,
       gpu: req.gpu,
+      llmProjectId: req.llmProjectId,
     });
   }
 

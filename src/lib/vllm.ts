@@ -7,6 +7,7 @@ export type VllmState = "starting" | "ready" | "stopped" | "failed";
 export interface VllmStatus {
   state: VllmState;
   url: string | null;
+  contextLength: number | null;
 }
 
 export type VllmAction = "start" | "stop" | "restart";

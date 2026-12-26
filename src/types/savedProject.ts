@@ -1,6 +1,6 @@
 import type { GithubRepo } from "./github";
 
-export type ProjectSource = "github" | "gitlab" | "bitbucket" | "local";
+export type ProjectSource = "github" | "gitlab" | "bitbucket" | "local" | "llm";
 
 export interface SavedGithubProject {
   source: "github";
@@ -15,13 +15,21 @@ export interface SavedLocalProject {
   name: string;
 }
 
+// A model deployed behind a REST API. There's no code to import: just a name.
+export interface SavedLlmProject {
+  source: "llm";
+  id: string;
+  name: string;
+}
+
 // GitLab and Bitbucket projects are listed in the type so saved data stays
 // forward compatible, but nothing can add them until the backend supports them.
-export type SavedProject = (SavedGithubProject | SavedLocalProject) & { addedAt: string };
+export type SavedProject = (SavedGithubProject | SavedLocalProject | SavedLlmProject) & { addedAt: string };
 
 export const SOURCE_LABELS: Record<ProjectSource, string> = {
   github: "GitHub",
   gitlab: "GitLab",
   bitbucket: "Bitbucket",
   local: "Local",
+  llm: "LLM API",
 };

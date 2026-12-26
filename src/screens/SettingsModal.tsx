@@ -3,6 +3,7 @@ import { ShieldCheck } from "lucide-react";
 import { addCloudAccount, deleteCloudAccount, listCloudAccounts } from "../lib/accounts";
 import { CLOUD_ACCOUNTS_CHANGED, GITHUB_ACCOUNTS_CHANGED, emit } from "../lib/events";
 import { deleteGithubAccount, listGithubAccounts } from "../lib/github";
+import { addHfAccount, deleteHfAccount, listHfAccounts, type HfAccount } from "../lib/llm";
 import type { CloudAccount } from "../types/account";
 import type { GithubAccount } from "../types/github";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -19,7 +20,7 @@ function maskAccessKey(key: string): string {
   return `${key.slice(0, 4)}…${key.slice(-4)}`;
 }
 
-type Pending = { kind: "cloud" | "github"; id: string } | null;
+type Pending = { kind: "cloud" | "hf" | "github"; id: string } | null;
 
 function Row({
   lead,
@@ -81,6 +82,7 @@ function UpdatesSection() {
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [clouds, setClouds] = useState<CloudAccount[]>([]);
+  const [hfs, setHfs] = useState<HfAccount[]>([]);
   const [gits, setGits] = useState<GithubAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<Pending>(null);
@@ -90,12 +92,18 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [region, setRegion] = useState("ap-south-1");
   const [accessKeyId, setAccessKeyId] = useState("");
   const [secretAccessKey, setSecretAccessKey] = useState("");
+  const [token, setToken] = useState("");
   const [adding, setAdding] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   async function refresh() {
-    const [c, g] = await Promise.all([listCloudAccounts(), listGithubAccounts().catch(() => [])]);
+    const [c, h, g] = await Promise.all([
+      listCloudAccounts(),
+      listHfAccounts().catch(() => []),
+      listGithubAccounts().catch(() => []),
+    ]);
     setClouds(c);
+    setHfs(h);
     setGits(g);
   }
 
@@ -108,12 +116,20 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     setFormError(null);
     setAdding(true);
     try {
-      await addCloudAccount({ label, provider: "aws", region, accessKeyId, secretAccessKey });
-      setLabel("");
-      setAccessKeyId("");
-      setSecretAccessKey("");
-      await refresh();
-      emit(CLOUD_ACCOUNTS_CHANGED);
+      if (provider === "huggingface") {
+        await addHfAccount(label, token);
+        setToken("");
+        setLabel("");
+        await refresh();
+        emit(CLOUD_ACCOUNTS_CHANGED);
+      } else {
+        await addCloudAccount({ label, provider: "aws", region, accessKeyId, secretAccessKey });
+        setLabel("");
+        setAccessKeyId("");
+        setSecretAccessKey("");
+        await refresh();
+        emit(CLOUD_ACCOUNTS_CHANGED);
+      }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -127,6 +143,9 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     setPending(null);
     if (kind === "cloud") {
       await deleteCloudAccount(id);
+      emit(CLOUD_ACCOUNTS_CHANGED);
+    } else if (kind === "hf") {
+      await deleteHfAccount(id);
       emit(CLOUD_ACCOUNTS_CHANGED);
     } else {
       await deleteGithubAccount(id);
@@ -162,22 +181,33 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         <UpdatesSection />
 
         <section className="flex flex-col gap-gutter-sm">
-          <h2 className="text-title-md">Cloud VM Provider Accounts</h2>
+          <h2 className="text-title-md">Provider Accounts</h2>
           <div className="divide-y divide-light-outline-variant rounded border border-light-outline-variant">
             {loading ? (
               <p className="p-gutter-md text-body-sm text-light-on-surface-variant">Loading…</p>
-            ) : clouds.length === 0 ? (
+            ) : clouds.length + hfs.length === 0 ? (
               <p className="p-gutter-md text-body-sm text-light-on-surface-variant">No saved accounts yet.</p>
             ) : (
-              clouds.map((a) => (
-                <Row
-                  key={a.id}
-                  lead={<ProviderLogo provider="aws" size="lg" />}
-                  title={a.label}
-                  meta={`${PROVIDER_NAMES.aws} · ${a.region} · ${maskAccessKey(a.accessKeyId)}`}
-                  onRemove={() => setPending({ kind: "cloud", id: a.id })}
-                />
-              ))
+              <>
+                {clouds.map((a) => (
+                  <Row
+                    key={a.id}
+                    lead={<ProviderLogo provider="aws" size="lg" />}
+                    title={a.label}
+                    meta={`${PROVIDER_NAMES.aws} · ${a.region} · ${maskAccessKey(a.accessKeyId)}`}
+                    onRemove={() => setPending({ kind: "cloud", id: a.id })}
+                  />
+                ))}
+                {hfs.map((a) => (
+                  <Row
+                    key={a.id}
+                    lead={<ProviderLogo provider="huggingface" size="lg" />}
+                    title={a.label}
+                    meta={`${PROVIDER_NAMES.huggingface} · @${a.name}`}
+                    onRemove={() => setPending({ kind: "hf", id: a.id })}
+                  />
+                ))}
+              </>
             )}
           </div>
 
@@ -189,9 +219,13 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
               <Select
                 className="font-sans text-body-sm"
                 value={provider}
-                onChange={(e) => setProvider(e.target.value as Provider)}
+                onChange={(e) => {
+                  setProvider(e.target.value as Provider);
+                  setFormError(null);
+                }}
               >
                 <option value="aws">AWS</option>
+                <option value="huggingface">Hugging Face</option>
                 <option value="azure" disabled>
                   Microsoft Azure (coming soon)
                 </option>
@@ -206,24 +240,43 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             <Field label="Account label">
               <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="my-cloud-prod" required />
             </Field>
-            <Field label="Region">
-              <Input value={region} onChange={(e) => setRegion(e.target.value)} required />
-            </Field>
-            <Field label="Access Key ID">
-              <Input value={accessKeyId} onChange={(e) => setAccessKeyId(e.target.value)} required />
-            </Field>
-            <Field label="Secret Access Key">
-              <Input
-                type="password"
-                value={secretAccessKey}
-                onChange={(e) => setSecretAccessKey(e.target.value)}
-                required
-              />
-            </Field>
+            {provider === "huggingface" ? (
+              <>
+                <Field label="Access token">
+                  <Input
+                    type="password"
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    placeholder="hf_…"
+                    required
+                  />
+                </Field>
+                <p className="self-center text-body-sm text-light-on-surface-variant">
+                  The token needs permission to run jobs, and the account needs prepaid credit.
+                </p>
+              </>
+            ) : (
+              <>
+              <Field label="Region">
+                <Input value={region} onChange={(e) => setRegion(e.target.value)} required />
+              </Field>
+              <Field label="Access Key ID">
+                <Input value={accessKeyId} onChange={(e) => setAccessKeyId(e.target.value)} required />
+              </Field>
+              <Field label="Secret Access Key">
+                <Input
+                  type="password"
+                  value={secretAccessKey}
+                  onChange={(e) => setSecretAccessKey(e.target.value)}
+                  required
+                />
+              </Field>
+              </>
+            )}
             <div className="flex items-center justify-end gap-gutter-sm">
               {formError && <p className="mr-auto text-body-sm text-error">{formError}</p>}
               <Button type="submit" variant="primary" disabled={adding}>
-                {adding ? "Validating…" : "Add VM account"}
+                {adding ? "Validating…" : "Add account"}
               </Button>
             </div>
           </form>
@@ -278,7 +331,9 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         <ConfirmDialog
           title="Remove account?"
           message={
-            pending.kind === "cloud"
+            pending.kind === "hf"
+              ? "Remove this saved account? Its token will be deleted from this device's keychain. A GPU already running on it keeps billing until its time limit."
+              : pending.kind === "cloud"
               ? "Remove this saved account? Its credentials will be deleted from this device's keychain."
               : "Unlink this GitHub account? Its token will be deleted from this device's keychain."
           }

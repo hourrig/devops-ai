@@ -19,10 +19,16 @@ pub async fn start_rental(
     ides: Vec<Ide>,
     tools: Vec<ToolRequirement>,
     gpu: Option<GpuRentalRequest>,
+    llm_project_id: Option<String>,
 ) -> Result<RentalDto, String> {
     toolchain::validate(&tools)?;
     if let Some(gpu) = &gpu {
         gpu.validate()?;
+        if llm_project_id.is_some()
+            && vllm::model_kind(&gpu.model, gpu.task.as_deref())? == vllm::ModelKind::Video
+        {
+            return Err("Video generation is only supported on Hugging Face so far".to_string());
+        }
     }
     let id = uuid::Uuid::new_v4().to_string();
     let record = rentals::new_record(
@@ -35,6 +41,7 @@ pub async fn start_rental(
         local_project,
     );
     let mut record = record;
+    record.llm_project_id = llm_project_id;
     record.gpu = gpu.as_ref().map(|g| rentals::GpuRentalInfo {
         model: g.model.clone(),
         time_limit_minutes: g.time_limit_minutes,

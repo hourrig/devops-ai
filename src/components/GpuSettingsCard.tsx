@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import {
-  DEFAULT_MODEL,
-  DEFAULT_TIME_LIMIT_MINUTES,
-  DEFAULT_VOLUME_GB,
   MAX_VOLUME_GB,
   MIN_VOLUME_GB,
   TIME_LIMIT_CHOICES,
@@ -13,28 +10,11 @@ import {
   isValidModel,
   isValidVolume,
   maxCostUsd,
+  type GpuSettings,
 } from "../lib/gpu";
 import { hasSavedHfToken } from "../lib/vllm";
 import type { GpuRentalRequest, InstanceTypeOption } from "../types/rental";
 import { Card } from "../ui/Card";
-
-export interface GpuSettings {
-  model: string;
-  timeLimitMinutes: number;
-  volumeGb: number;
-  hfToken: string;
-  rememberToken: boolean;
-  useSavedToken: boolean;
-}
-
-export const INITIAL_GPU_SETTINGS: GpuSettings = {
-  model: DEFAULT_MODEL,
-  timeLimitMinutes: DEFAULT_TIME_LIMIT_MINUTES,
-  volumeGb: DEFAULT_VOLUME_GB,
-  hfToken: "",
-  rememberToken: false,
-  useSavedToken: false,
-};
 
 export function gpuSettingsValid(settings: GpuSettings): boolean {
   return (
@@ -189,7 +169,7 @@ export function GpuSettingsCard({
         </p>
 
         <ul className="m-0 flex list-none flex-col gap-gutter-xs p-0 text-body-sm text-light-on-surface-variant">
-          <li>The GPU speeds up vLLM only. The remote desktop is drawn by the CPU.</li>
+          <li>vLLM and other compute tools can use the GPU. The remote desktop is drawn by the CPU.</li>
           <li>Stop renting deletes the machine and its disk, so the model is downloaded again next time.</li>
         </ul>
         <div className="flex gap-gutter-sm rounded border border-warning/30 bg-warning-container p-gutter-md text-on-warning-container">

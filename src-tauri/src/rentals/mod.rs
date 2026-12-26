@@ -92,6 +92,9 @@ pub struct RentalRecord {
     /// Set for GPU rentals (vLLM, tunnel, auto-stop).
     #[serde(default)]
     pub gpu: Option<GpuRentalInfo>,
+    /// Set for rentals that deploy an LLM project.
+    #[serde(default)]
+    pub llm_project_id: Option<String>,
     /// The VM shut itself down at its time limit.
     #[serde(default)]
     pub auto_stopped: bool,
@@ -136,6 +139,7 @@ pub struct RentalDto {
     pub error: Option<String>,
     pub connection: Option<RentalConnection>,
     pub gpu: Option<GpuRentalInfo>,
+    pub llm_project_id: Option<String>,
     pub auto_stopped: bool,
     /// `http://localhost:<port>` for the vLLM API once the tunnel is up.
     pub vllm_url: Option<String>,
@@ -189,6 +193,7 @@ impl RentalRecord {
             error: self.error.clone(),
             connection,
             gpu: self.gpu.clone(),
+            llm_project_id: self.llm_project_id.clone(),
             auto_stopped: self.auto_stopped,
             vllm_url,
         }
@@ -380,6 +385,7 @@ pub fn new_record(
         hourly_rate_usd: None,
         rate_source: None,
         gpu: None,
+        llm_project_id: None,
         auto_stopped: false,
         tunnel_ports: Vec::new(),
         vnc_password: None,
@@ -800,11 +806,18 @@ pub async fn provision(
 
     // The timer counts from launch, so subtract what boot and waiting for SSH
     // already used (rounded up, at least a minute).
+    let is_llm = get_record(&app, &id)
+        .await
+        .is_some_and(|r| r.llm_project_id.is_some());
     let gpu_provision = gpu_request.as_ref().map(|g| {
         let elapsed = (chrono::Utc::now() - launched_at).num_seconds().max(0) as u32;
         let remaining_secs = (g.time_limit_minutes * 60).saturating_sub(elapsed);
         ansible::GpuProvision {
             model: g.model.clone(),
+            // `start_rental` already rejected models that can't be served.
+            llm: is_llm
+                .then(|| vllm::model_kind(&g.model, g.task.as_deref()).ok())
+                .flatten(),
             hf_token: hf_token.clone(),
             shutdown_minutes: remaining_secs.div_ceil(60).max(1),
         }

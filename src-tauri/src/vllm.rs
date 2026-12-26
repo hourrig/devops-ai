@@ -54,6 +54,36 @@ pub fn validate_model(model: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The one video model the app can deploy, and the only hardware it has been
+/// tried on.
+pub const VIDEO_MODEL: &str = "Wan-AI/Wan2.2-TI2V-5B-Diffusers";
+pub const VIDEO_FLAVOR: &str = "l40sx1";
+
+/// How a model has to be served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelKind {
+    /// Plain vLLM, answering chat requests.
+    Chat,
+    /// vLLM-Omni (`--omni`), answering chat requests.
+    Omni,
+    /// vLLM-Omni (`--omni`), making videos.
+    Video,
+}
+
+/// Picks how to serve a model from the task Hugging Face lists for it, or says
+/// why the server can't run it. Models without a task get the benefit of the
+/// doubt.
+pub fn model_kind(model: &str, task: Option<&str>) -> Result<ModelKind, String> {
+    if model == VIDEO_MODEL {
+        return Ok(ModelKind::Video);
+    }
+    match task {
+        None | Some("text-generation") | Some("image-text-to-text") => Ok(ModelKind::Chat),
+        Some("any-to-any") => Ok(ModelKind::Omni),
+        Some(task) => Err(format!("The server can't run {task} models yet: {model}")),
+    }
+}
+
 pub fn validate_hf_token(token: &str) -> Result<(), String> {
     if token.len() < 8
         || token.len() > 200
@@ -94,6 +124,9 @@ pub fn validate_volume(gb: i32) -> Result<(), String> {
 #[serde(rename_all = "camelCase")]
 pub struct GpuRentalRequest {
     pub model: String,
+    /// What the model does, as Hugging Face lists it.
+    #[serde(default)]
+    pub task: Option<String>,
     pub time_limit_minutes: u32,
     pub volume_gb: i32,
     /// A token typed for this rental.
@@ -174,6 +207,7 @@ pub struct VllmStatus {
     pub state: VllmState,
     /// `http://localhost:<port>` on the user's computer.
     pub url: Option<String>,
+    pub context_length: Option<u64>,
 }
 
 /// Maps `systemctl is-active rdm-vllm` output to a state, given whether the
@@ -227,16 +261,11 @@ pub async fn status(app: &AppHandle, id: &str) -> Result<VllmStatus, String> {
         .and_then(|ports| ports.into_iter().find(|p| p.remote == VLLM_PORT))
         .map(|p| p.local);
 
-    let api_answers = match local {
-        Some(port) => reqwest::Client::new()
-            .get(format!("http://127.0.0.1:{port}/v1/models"))
-            .timeout(std::time::Duration::from_secs(4))
-            .send()
-            .await
-            .map(|r| r.status().is_success())
-            .unwrap_or(false),
-        None => false,
+    let models = match local {
+        Some(port) => served_models(&format!("http://127.0.0.1:{port}"), None).await,
+        None => None,
     };
+    let api_answers = models.is_some();
     let output = if api_answers {
         String::new()
     } else {
@@ -248,7 +277,28 @@ pub async fn status(app: &AppHandle, id: &str) -> Result<VllmStatus, String> {
     Ok(VllmStatus {
         state: state_from_systemd(api_answers, &output),
         url: local.map(|p| format!("http://localhost:{p}")),
+        context_length: models.as_ref().and_then(context_length),
     })
+}
+
+/// The server's `/v1/models` reply, or None if it isn't answering.
+pub async fn served_models(base: &str, token: Option<&str>) -> Option<serde_json::Value> {
+    let mut request = reqwest::Client::new()
+        .get(format!("{base}/v1/models"))
+        .timeout(std::time::Duration::from_secs(4));
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    Some(response.json().await.unwrap_or_default())
+}
+
+/// The longest context the server accepts, which vLLM sizes to the GPU.
+pub fn context_length(models: &serde_json::Value) -> Option<u64> {
+    models["data"][0]["max_model_len"].as_u64()
 }
 
 pub async fn control(app: &AppHandle, id: &str, action: VllmAction) -> Result<(), String> {
@@ -284,6 +334,19 @@ pub async fn logs(app: &AppHandle, id: &str, lines: u32) -> Result<String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_how_to_serve_a_model() {
+        assert_eq!(model_kind("org/m", None), Ok(ModelKind::Chat));
+        assert_eq!(model_kind("org/m", Some("any-to-any")), Ok(ModelKind::Omni));
+        assert_eq!(
+            model_kind(VIDEO_MODEL, Some("text-to-video")),
+            Ok(ModelKind::Video)
+        );
+        assert!(model_kind("org/m", Some("text-to-video")).is_err());
+        let models = serde_json::json!({"data": [{"max_model_len": 98432}]});
+        assert_eq!(context_length(&models), Some(98432));
+    }
 
     #[test]
     fn accepts_hub_model_ids() {

@@ -2,6 +2,7 @@ pub mod setup;
 
 use crate::project_kind::Ide;
 use crate::toolchain::ToolRequirement;
+use crate::vllm::ModelKind;
 use serde::Deserialize;
 use sha_crypt::{PasswordHasher, ShaCrypt};
 use std::path::PathBuf;
@@ -23,6 +24,9 @@ pub struct CloneSpec {
 pub struct GpuProvision {
     /// Hugging Face model id, already checked by `vllm::validate_model`.
     pub model: String,
+    /// Set for LLM API deployments, which get vLLM-Omni as their API layer.
+    /// None for a coding GPU rental.
+    pub llm: Option<ModelKind>,
     /// For gated models. Passed to Ansible in a private vars file, never in
     /// the playbook text (which is logged).
     pub hf_token: Option<String>,
@@ -774,6 +778,9 @@ fn build_playbook_with_gpu(
 /// needs Python 3.11 or newer; Ubuntu 22.04 ships 3.10, so it gets its own
 /// environment built by `uv`.
 pub const VLLM_VERSION: &str = "0.35.0";
+/// vLLM-Omni releases pair with one vLLM release, and there is no final one for
+/// `VLLM_VERSION` yet, so deployments with it install this pair.
+const OMNI_VERSION: &str = "0.34.0";
 const VLLM_PYTHON: &str = "3.12";
 
 /// First task of a GPU playbook, so the timer is armed even if a later task
@@ -797,6 +804,16 @@ fn vllm_tasks(gpu: &GpuProvision) -> String {
     } else {
         ""
     };
+    let packages = match gpu.llm {
+        Some(_) => format!("vllm=={OMNI_VERSION} vllm-omni=={OMNI_VERSION}"),
+        None => format!("vllm=={VLLM_VERSION}"),
+    };
+    let serve_args = match gpu.llm {
+        Some(ModelKind::Omni | ModelKind::Video) => "--omni",
+        // Without this vLLM asks for the model's full context length, and
+        // quits if the GPU can't hold it.
+        Some(ModelKind::Chat) | None => "--max-model-len auto",
+    };
     format!(
         r#"
     - name: Install uv
@@ -813,7 +830,7 @@ fn vllm_tasks(gpu: &GpuProvision) -> String {
 
     - name: Install vLLM
       tags: [vllm]
-      ansible.builtin.command: uv pip install --python /opt/vllm/bin/python vllm=={version}
+      ansible.builtin.command: uv pip install --python /opt/vllm/bin/python {packages}
       args:
         creates: /opt/vllm/bin/vllm
 
@@ -849,7 +866,7 @@ fn vllm_tasks(gpu: &GpuProvision) -> String {
           Type=simple
           User=ubuntu
           EnvironmentFile=/etc/rdm-vllm.env
-          ExecStart=/opt/vllm/bin/vllm serve {model} --host 127.0.0.1 --port 8000
+          ExecStart=/opt/vllm/bin/vllm serve {model} --host 127.0.0.1 --port 8000 {serve_args}
           Restart=on-failure
           RestartSec=10
 
@@ -865,7 +882,8 @@ fn vllm_tasks(gpu: &GpuProvision) -> String {
         state: started
 "#,
         python = VLLM_PYTHON,
-        version = VLLM_VERSION,
+        packages = packages,
+        serve_args = serve_args,
         model = gpu.model,
         token_line = token_line,
     )
@@ -1086,6 +1104,7 @@ mod tests {
     fn gpu(token: Option<&str>) -> GpuProvision {
         GpuProvision {
             model: "Qwen/Qwen2.5-1.5B-Instruct".to_string(),
+            llm: None,
             hf_token: token.map(str::to_string),
             shutdown_minutes: 120,
         }
@@ -1109,6 +1128,22 @@ mod tests {
         // The desktop is reachable only through the tunnel.
         assert!(playbook.contains("websockify 127.0.0.1:6080"));
         assert!(!playbook.contains("0.0.0.0:6080"));
+    }
+
+    #[test]
+    fn llm_deployments_get_vllm_omni_as_the_api_layer() {
+        let chat = vllm_tasks(&GpuProvision {
+            llm: Some(ModelKind::Chat),
+            ..gpu(None)
+        });
+        assert!(chat.contains("vllm==0.34.0 vllm-omni==0.34.0"));
+        assert!(chat.contains("--port 8000 --max-model-len auto"));
+        let omni = vllm_tasks(&GpuProvision {
+            llm: Some(ModelKind::Omni),
+            ..gpu(None)
+        });
+        assert!(omni.contains("--port 8000 --omni"));
+        assert!(!vllm_tasks(&gpu(None)).contains("vllm-omni"));
     }
 
     #[test]

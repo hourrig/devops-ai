@@ -1,7 +1,10 @@
-import { createContext, useContext, useMemo, useReducer, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from "react";
+import { loadProjectSetups, saveProjectSetups } from "../lib/projectSetups";
 import { createRentalService, type RentalService } from "../services";
 import {
   createInitialState,
+  currentDrafts,
+  EMPTY_DRAFT,
   rentalReducer,
   type AppAction,
   type AppState,
@@ -16,7 +19,11 @@ interface RentalContextValue {
 const RentalContext = createContext<RentalContextValue | null>(null);
 
 export function RentalProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(rentalReducer, undefined, createInitialState);
+  const [state, dispatch] = useReducer(rentalReducer, undefined, () => ({
+    ...createInitialState(),
+    drafts: loadProjectSetups(localStorage, EMPTY_DRAFT),
+  }));
+  useEffect(() => saveProjectSetups(localStorage, currentDrafts(state)), [state]);
   const rentalService = useMemo(() => createRentalService(), []);
 
   const value = useMemo(

@@ -199,3 +199,28 @@ Takes no arguments. Returns `AnsibleStatus` (`installed`, `version`, `path`, `in
 ### `install_ansible`
 
 Takes no arguments. Runs the platform installer (`brew install ansible` on macOS; `pkexec apt-get|dnf|pacman install ansible-core`, else `pipx install ansible-core`, on Linux), emits each output line as an `ansible-setup://log` event, and returns the fresh `AnsibleStatus`. Only the "Install for me" button calls it.
+
+## LLM deployments
+
+"Deploy a LLM with REST API" projects. Backend: `src-tauri/src/hf.rs` and `commands/llm.rs`; frontend wrappers: `src/lib/llm.ts`.
+
+| Command | Arguments | Returns |
+| --- | --- | --- |
+| `list_hf_accounts` | — | saved accounts (no tokens) |
+| `add_hf_account` | `label`, `token` | the account (token is checked, then saved in the OS keychain) |
+| `delete_hf_account` | `id` | — |
+| `search_models` | `query` | any Hugging Face model with its type, downloads, size and gating |
+| `hf_hardware` | — | GPU options with price and availability |
+| `hf_active_jobs` | — | running jobs of every saved account with their hourly price, and any accounts that couldn't be asked |
+| `hf_llm_status` | `accountId`, `projectId`, `apiType` | the project's job (`ready` only if its health check passes), or `null` |
+| `hf_llm_start` | `accountId`, `projectId`, `apiType`, `model`, `task`, `gated`, `flavor`, `timeLimitMinutes` | the new job |
+| `hf_llm_stop` / `hf_llm_logs` | `accountId`, `jobId` | — / last log lines |
+| `hf_llm_chat` | `accountId`, `projectId`, `model`, `prompt` | the model's reply |
+| `hf_video_submit` | `accountId`, `projectId`, `prompt`, `seconds` (1–5, or null for about 1) | the new video (`id`, `status`, `progress`, `error`) |
+| `hf_video_status` | `accountId`, `projectId`, `videoId` | the video |
+| `hf_video_download` | `accountId`, `projectId`, `videoId` | path of the file saved in Downloads |
+| `aws_llm_chat` | `id` (rental), `prompt` | the model's reply, through the SSH tunnel |
+
+OpenAI Standard deployments use vLLM-Omni as the API layer. `task` decides how a model is served: chat models run on plain vLLM with `--max-model-len auto`, `any-to-any` and video models with `--omni`, and anything else is refused. The one video model is `Wan-AI/Wan2.2-TI2V-5B-Diffusers`, on Hugging Face `l40sx1` only.
+
+On AWS a deployment is a GPU rental: `start_rental` with `llmProjectId`. Hugging Face jobs are found by their `hourrig-project` label; nothing about them is stored locally.

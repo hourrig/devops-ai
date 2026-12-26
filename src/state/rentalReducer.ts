@@ -1,3 +1,5 @@
+import type { ApiType } from "../lib/llm";
+import { INITIAL_GPU_SETTINGS, type GpuSettings } from "../lib/gpu";
 import {
   recommendedIdes,
   type Ide,
@@ -24,7 +26,12 @@ export function localKey(path: string): string {
   return `local/${path}`;
 }
 
+export function llmKey(id: string): string {
+  return `llm/${id}`;
+}
+
 export function rentalRepoKey(rental: Rental): string | null {
+  if (rental.llmProjectId) return llmKey(rental.llmProjectId);
   if (rental.githubRepo) {
     return repoKey(rental.githubRepo.githubAccountId, rental.githubRepo.fullName);
   }
@@ -49,19 +56,46 @@ export function rentalForKey(rentals: Record<string, Rental>, key: string | null
 }
 
 // The per-repo setup form values, parked while another repo is selected.
-interface SetupDraft {
+export interface SetupDraft {
   projectKind: ProjectKind | null;
   selectedIdes: Ide[];
   selectedTools: ToolRequirement[];
+  selectedHfAccountId: string | null;
+  selectedAccountId: string | null;
+  selectedMachineProfileId: string | null;
+  vmUsername: string;
+  vmPassword: string;
+  gpuSettings: GpuSettings;
+  // LLM API projects only.
+  llmModel: string;
+  llmModelBytes: number | null;
+  llmModelGated: boolean;
+  llmModelTask: string | null;
+  apiType: ApiType;
+  llmFlavor: string;
+  llmTimeLimitMinutes: number;
 }
 
-const EMPTY_DRAFT: SetupDraft = {
+export const EMPTY_DRAFT: SetupDraft = {
   projectKind: null,
   selectedIdes: recommendedIdes("general"),
   selectedTools: [],
+  selectedHfAccountId: null,
+  selectedAccountId: null,
+  selectedMachineProfileId: null,
+  vmUsername: "",
+  vmPassword: "",
+  gpuSettings: INITIAL_GPU_SETTINGS,
+  llmModel: "",
+  llmModelBytes: null,
+  llmModelGated: false,
+  llmModelTask: null,
+  apiType: "openai",
+  llmFlavor: "l40sx1",
+  llmTimeLimitMinutes: 60,
 };
 
-export interface AppState {
+export interface AppState extends SetupDraft {
   sidebarTab: SidebarTab;
   githubAccountId: string | null;
   // Which repo/rental the detail pane shows. A repo with no rental shows the
@@ -70,20 +104,19 @@ export interface AppState {
   selectedGithubRepo: SelectedGithubRepo | null;
   // Mutually exclusive with selectedGithubRepo: a folder on this machine.
   selectedLocalProject: LocalProjectSelection | null;
+  selectedLlmProject: LlmSelection | null;
   drafts: Record<string, SetupDraft>;
-  // Setup form values for `selectedGithubRepo` — seeded from detection, then edited.
-  // null while detection is still running.
-  projectKind: ProjectKind | null;
-  selectedIdes: Ide[];
-  selectedTools: ToolRequirement[];
-  // The EC2 instance type to launch; null until the picker has loaded the
-  // selected account's options.
-  selectedMachineProfileId: string | null;
-  selectedAccountId: string | null;
-  vmUsername: string;
-  vmPassword: string;
+  // The inherited SetupDraft fields are the form for the selected project.
+  // `projectKind` is null while detection is still running, and
+  // `selectedMachineProfileId` until a machine is picked. A set
+  // `selectedHfAccountId` means a Hugging Face account is used instead of AWS.
   rentals: Record<string, Rental>;
   error: string | null;
+}
+
+export interface LlmSelection {
+  id: string;
+  name: string;
 }
 
 export type AppAction =
@@ -96,8 +129,26 @@ export type AppAction =
   | { type: "IDES_CHANGED"; ides: Ide[] }
   | { type: "TOOLS_CHANGED"; tools: ToolRequirement[] }
   | { type: "ACCOUNT_SELECTED"; accountId: string }
+  | { type: "HF_ACCOUNT_SELECTED"; accountId: string | null }
   | { type: "MACHINE_PROFILE_SELECTED"; machineProfileId: string | null }
   | { type: "VM_CREDENTIALS_CHANGED"; vmUsername: string; vmPassword: string }
+  | { type: "GPU_SETTINGS_CHANGED"; settings: GpuSettings }
+  | { type: "LLM_PROJECT_SELECTED"; project: LlmSelection }
+  | {
+      type: "LLM_SETTINGS_CHANGED";
+      settings: Partial<
+        Pick<
+          SetupDraft,
+          | "llmModel"
+          | "llmModelBytes"
+          | "llmModelGated"
+          | "llmModelTask"
+          | "apiType"
+          | "llmFlavor"
+          | "llmTimeLimitMinutes"
+        >
+      >;
+    }
   | { type: "RENTALS_LOADED"; rentals: Rental[] }
   | { type: "RENTAL_CREATED"; rental: Rental }
   | { type: "RENTAL_UPDATED"; rental: Rental }
@@ -106,45 +157,41 @@ export type AppAction =
 
 export function createInitialState(): AppState {
   return {
+    ...EMPTY_DRAFT,
     sidebarTab: "repos",
     githubAccountId: null,
     selectedRepoKey: null,
     selectedGithubRepo: null,
     selectedLocalProject: null,
+    selectedLlmProject: null,
     drafts: {},
-    projectKind: null,
-    selectedIdes: EMPTY_DRAFT.selectedIdes,
-    selectedTools: EMPTY_DRAFT.selectedTools,
-    selectedMachineProfileId: null,
-    selectedAccountId: null,
-    vmUsername: "",
-    vmPassword: "",
     rentals: {},
     error: null,
   };
 }
 
 // The key of whatever the setup form currently edits, if anything.
-function setupKey(state: AppState): string | null {
+export function setupKey(state: AppState): string | null {
   if (state.selectedGithubRepo) {
     return repoKey(state.selectedGithubRepo.accountId, state.selectedGithubRepo.repo.fullName);
   }
-  return state.selectedLocalProject ? localKey(state.selectedLocalProject.path) : null;
+  if (state.selectedLocalProject) return localKey(state.selectedLocalProject.path);
+  return state.selectedLlmProject ? llmKey(state.selectedLlmProject.id) : null;
+}
+
+// Every project's setup, including what is on screen for the selected one.
+export function currentDrafts(state: AppState): Record<string, SetupDraft> {
+  const key = setupKey(state);
+  if (!key) return state.drafts;
+  const draft = Object.fromEntries(
+    Object.keys(EMPTY_DRAFT).map((field) => [field, state[field as keyof SetupDraft]]),
+  ) as unknown as SetupDraft;
+  return { ...state.drafts, [key]: draft };
 }
 
 // Park the outgoing project's form and restore the incoming one's.
 function switchSetupTarget(state: AppState, incomingKey: string) {
-  const outgoing = setupKey(state);
-  const drafts = outgoing
-    ? {
-        ...state.drafts,
-        [outgoing]: {
-          projectKind: state.projectKind,
-          selectedIdes: state.selectedIdes,
-          selectedTools: state.selectedTools,
-        },
-      }
-    : state.drafts;
+  const drafts = currentDrafts(state);
   return { drafts, draft: drafts[incomingKey] ?? EMPTY_DRAFT };
 }
 
@@ -164,6 +211,7 @@ export function rentalReducer(state: AppState, action: AppAction): AppState {
         selectedRepoKey: key,
         selectedGithubRepo: action.selection,
         selectedLocalProject: null,
+        selectedLlmProject: null,
         ...draft,
         error: null,
       };
@@ -177,6 +225,21 @@ export function rentalReducer(state: AppState, action: AppAction): AppState {
         selectedRepoKey: key,
         selectedGithubRepo: null,
         selectedLocalProject: action.project,
+        selectedLlmProject: null,
+        ...draft,
+        error: null,
+      };
+    }
+    case "LLM_PROJECT_SELECTED": {
+      const key = llmKey(action.project.id);
+      const { drafts, draft } = switchSetupTarget(state, key);
+      return {
+        ...state,
+        drafts,
+        selectedRepoKey: key,
+        selectedGithubRepo: null,
+        selectedLocalProject: null,
+        selectedLlmProject: action.project,
         ...draft,
         error: null,
       };
@@ -206,14 +269,22 @@ export function rentalReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         selectedAccountId: action.accountId,
+        selectedHfAccountId: null,
         selectedMachineProfileId:
           action.accountId === state.selectedAccountId ? state.selectedMachineProfileId : null,
         error: null,
       };
+    case "HF_ACCOUNT_SELECTED":
+      // The AWS selection is kept for when the user switches back.
+      return { ...state, selectedHfAccountId: action.accountId, error: null };
     case "MACHINE_PROFILE_SELECTED":
       return { ...state, selectedMachineProfileId: action.machineProfileId, error: null };
     case "VM_CREDENTIALS_CHANGED":
       return { ...state, vmUsername: action.vmUsername, vmPassword: action.vmPassword, error: null };
+    case "GPU_SETTINGS_CHANGED":
+      return { ...state, gpuSettings: action.settings };
+    case "LLM_SETTINGS_CHANGED":
+      return { ...state, ...action.settings, error: null };
     case "RENTALS_LOADED": {
       // Merge: a rental already tracked this session is at least as fresh.
       const rentals = { ...state.rentals };

@@ -4,10 +4,11 @@ import { AutoStoppedBanner } from "../components/AutoStoppedBanner";
 import { Sidebar } from "../components/Sidebar";
 import { useState } from "react";
 import { useRentalState } from "../state/RentalContext";
-import { rentalForKey } from "../state/rentalReducer";
+import { rentalForKey, setupKey } from "../state/rentalReducer";
 import { useProjectDetection } from "../state/useProjectDetection";
 import { useRentalSync } from "../state/useRentalSync";
 import { RentalStatus } from "../types/rental";
+import { LlmScreen } from "./LlmScreen";
 import { RepoSetup } from "./RepoSetup";
 import { VmDetail } from "./VmDetail";
 
@@ -20,10 +21,15 @@ export function WorkspaceScreen({ onOpenAccounts }: { onOpenAccounts: () => void
   useRentalSync();
 
   const selectedRental = rentalForKey(state.rentals, state.selectedRepoKey);
+  // An LLM project's own screen shows its deployment, so it has no VM view.
+  const llmSelected =
+    state.selectedLlmProject !== null && setupKey(state) === state.selectedRepoKey;
   const showSetup =
+    !llmSelected &&
     !selectedRental &&
-    (state.selectedGithubRepo !== null || state.selectedLocalProject !== null) &&
-    state.selectedRepoKey !== null;
+    state.selectedRepoKey !== null &&
+    // Never show one project's form while another is selected.
+    setupKey(state) === state.selectedRepoKey;
 
   return (
     <div className="flex h-screen flex-col bg-light-surface text-left">
@@ -36,12 +42,14 @@ export function WorkspaceScreen({ onOpenAccounts }: { onOpenAccounts: () => void
           onDismiss={(rentalId) => dispatch({ type: "RENTAL_REMOVED", rentalId })}
         />
         {Object.values(state.rentals)
-          .filter((r) => r.status !== RentalStatus.RELEASED)
+          .filter((r) => r.status !== RentalStatus.RELEASED && !r.llmProjectId)
           .map((rental) => (
             <VmDetail key={rental.id} rental={rental} visible={rental.id === selectedRental?.id} />
           ))}
-        {showSetup && <RepoSetup onOpenAccounts={onOpenAccounts} />}
-        {!selectedRental && !showSetup && (
+        {/* Keyed so each project gets its own cards, built from its saved setup. */}
+        {showSetup && <RepoSetup key={state.selectedRepoKey} onOpenAccounts={onOpenAccounts} />}
+        {llmSelected && <LlmScreen key={state.selectedRepoKey} onOpenAccounts={onOpenAccounts} />}
+        {!selectedRental && !showSetup && !llmSelected && (
           <p className="text-body-md text-light-on-surface-variant">
             Select a project or rental to get started.
           </p>
@@ -58,6 +66,11 @@ export function WorkspaceScreen({ onOpenAccounts }: { onOpenAccounts: () => void
               dispatch({
                 type: "GITHUB_REPO_SELECTED",
                 selection: { accountId: project.accountId, repo: project.repo },
+              });
+            } else if (project.source === "llm") {
+              dispatch({
+                type: "LLM_PROJECT_SELECTED",
+                project: { id: project.id, name: project.name },
               });
             } else if (project.source === "local") {
               dispatch({

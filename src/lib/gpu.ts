@@ -73,3 +73,21 @@ export function isExpiringSoon(expiresAtMs: number, nowMs: number): boolean {
 export function curlExample(url: string): string {
   return `curl ${url}/v1/models`;
 }
+
+export interface GpuSettings {
+  model: string;
+  timeLimitMinutes: number;
+  volumeGb: number;
+  hfToken: string;
+  rememberToken: boolean;
+  useSavedToken: boolean;
+}
+
+export const INITIAL_GPU_SETTINGS: GpuSettings = {
+  model: DEFAULT_MODEL,
+  timeLimitMinutes: DEFAULT_TIME_LIMIT_MINUTES,
+  volumeGb: DEFAULT_VOLUME_GB,
+  hfToken: "",
+  rememberToken: false,
+  useSavedToken: false,
+};
