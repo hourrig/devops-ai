@@ -43,6 +43,23 @@ export interface Rental {
   // when it came from the app's built-in table.
   rateSource?: string | null;
   connection: RentalConnection | null;
+  // Set for GPU rentals (vLLM, SSH tunnel, time limit).
+  gpu?: GpuRentalInfo | null;
+  // Set for rentals that deploy an LLM project.
+  llmProjectId?: string | null;
+  // The VM shut itself down at its time limit; the rental is RELEASED.
+  autoStopped?: boolean;
+  // `http://localhost:<port>` for the vLLM API once the SSH tunnel is up.
+  vllmUrl?: string | null;
+}
+
+// Mirrors the Rust `GpuRentalInfo`.
+export interface GpuRentalInfo {
+  model: string;
+  timeLimitMinutes: number;
+  volumeGb: number;
+  // When the VM powers itself off (ISO 8601); null until the instance launched.
+  expiresAt: string | null;
 }
 
 // Mirrors the Rust `ActualCost` enum — `get_rental_actual_cost`'s result.
@@ -80,6 +97,24 @@ export interface CreateRentalRequest {
   localProject?: LocalProjectSelection;
   ides: Ide[];
   tools: ToolRequirement[];
+  // Present when the chosen machine is a GPU machine.
+  gpu?: GpuRentalRequest;
+  llmProjectId?: string;
+}
+
+// Mirrors the Rust `GpuRentalRequest`.
+export interface GpuRentalRequest {
+  model: string;
+  // What the model does, as Hugging Face lists it.
+  task?: string;
+  timeLimitMinutes: number;
+  volumeGb: number;
+  // A Hugging Face token typed for this rental (gated models).
+  hfToken?: string;
+  // Use the token saved in the OS keyring instead.
+  useSavedToken?: boolean;
+  // Save `hfToken` in the OS keyring for next time.
+  rememberToken?: boolean;
 }
 
 export type CreateRentalResponse = Rental;
@@ -93,4 +128,15 @@ export interface InstanceTypeOption {
   // All-in hourly rate (instance + disk + public IP); null when unknown.
   hourlyUsd: number | null;
   priceSource: string | null;
+  // Set for single-GPU G5/G6 machines, which run vLLM.
+  gpu: GpuOption | null;
+  // Cost of one GB of root disk per hour, to price a different disk size.
+  ebsUsdPerGbHour: number;
+}
+
+export interface GpuOption {
+  name: string;
+  vramGib: number;
+  // The disk size the listed price assumes.
+  defaultVolumeGb: number;
 }

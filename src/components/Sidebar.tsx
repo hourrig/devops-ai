@@ -10,9 +10,11 @@ import {
 } from "../state/rentalReducer";
 import { useRentalState } from "../state/RentalContext";
 import { useSavedProjects } from "../state/useSavedProjects";
+import { useHfJobs } from "../state/useHfJobs";
+import { hfLlmStop, type ActiveHfJob } from "../lib/llm";
+import { HfJobUsage, RentalUsage } from "./Usage";
 import { RentalStatus, type Rental } from "../types/rental";
 import { SOURCE_LABELS, type SavedProject } from "../types/savedProject";
-import { RentalCostEstimate } from "./RentalCost";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -31,7 +33,11 @@ export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
   const { sidebarTab, selectedRepoKey, rentals } = state;
   const { projects, remove } = useSavedProjects();
 
+  const hf = useHfJobs();
+
   const [query, setQuery] = useState("");
+  const [pendingStop, setPendingStop] = useState<ActiveHfJob | null>(null);
+  const [stopError, setStopError] = useState<string | null>(null);
   const [pendingRemove, setPendingRemove] = useState<SavedProject | null>(null);
 
   const visibleProjects = useMemo(
@@ -46,12 +52,42 @@ export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
         .filter(
           (r) =>
             isLive(r) &&
-            (r.githubRepo || r.localProject) &&
+            (r.githubRepo || r.localProject || r.llmProjectId) &&
             matchesQuery(query, r.githubRepo?.fullName ?? "", r.localProject?.name ?? "", r.projectName),
         )
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     [rentals, query],
   );
+
+  // A job's project may have been removed; the job still bills, so it stays listed.
+  function jobName(active: ActiveHfJob): string {
+    const project = projects.find((p) => p.source === "llm" && p.id === active.projectId);
+    return project ? projectName(project) : active.model || "Removed project";
+  }
+
+  const visibleJobs = hf.jobs.filter((j) => matchesQuery(query, jobName(j), j.model));
+
+  function openJob(active: ActiveHfJob) {
+    dispatch({
+      type: "LLM_PROJECT_SELECTED",
+      project: { id: active.projectId, name: jobName(active) },
+    });
+    dispatch({ type: "HF_ACCOUNT_SELECTED", accountId: active.accountId });
+    if (active.model) {
+      dispatch({ type: "LLM_SETTINGS_CHANGED", settings: { llmModel: active.model } });
+    }
+  }
+
+  async function stopJob(active: ActiveHfJob) {
+    setPendingStop(null);
+    setStopError(null);
+    try {
+      await hfLlmStop(active.accountId, active.job.id);
+      await hf.refresh();
+    } catch (err) {
+      setStopError(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   function selectProject(project: SavedProject) {
     if (project.source === "github") {
@@ -59,6 +95,8 @@ export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
         type: "GITHUB_REPO_SELECTED",
         selection: { accountId: project.accountId, repo: project.repo },
       });
+    } else if (project.source === "llm") {
+      dispatch({ type: "LLM_PROJECT_SELECTED", project: { id: project.id, name: project.name } });
     } else {
       dispatch({
         type: "LOCAL_PROJECT_SELECTED",
@@ -67,7 +105,7 @@ export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
     }
   }
 
-  const rentalCount = Object.values(rentals).filter(isLive).length;
+  const rentalCount = Object.values(rentals).filter(isLive).length + hf.jobs.length;
   const tabs: TabItem<SidebarTab>[] = [
     { id: "repos", label: "Projects" },
     {
@@ -113,7 +151,15 @@ export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
               {visibleProjects.map((project) => {
                 const key = projectKey(project);
                 const rental = rentalForKey(rentals, key);
-                const dot = rental ? statusDot(rental) : null;
+                const job =
+                  project.source === "llm"
+                    ? hf.jobs.find((j) => j.projectId === project.id)
+                    : undefined;
+                const dot = rental
+                  ? statusDot(rental)
+                  : job
+                    ? { label: "Running", dot: "bg-signal-orange" }
+                    : null;
                 return (
                   <li key={key}>
                     <ProjectRow
@@ -129,6 +175,13 @@ export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
                       }
                       name={projectName(project)}
                       trail={SOURCE_LABELS[project.source]}
+                      usage={
+                        job ? (
+                          <HfJobUsage active={job} />
+                        ) : rental && isLive(rental) ? (
+                          <RentalUsage rental={rental} />
+                        ) : null
+                      }
                     />
                   </li>
                 );
@@ -149,7 +202,14 @@ export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
                   <li key={rental.id}>
                     <button
                       type="button"
-                      onClick={() => dispatch({ type: "RENTAL_SELECTED", rentalId: rental.id })}
+                      onClick={() =>
+                        rental.llmProjectId
+                          ? dispatch({
+                              type: "LLM_PROJECT_SELECTED",
+                              project: { id: rental.llmProjectId, name: rental.projectName },
+                            })
+                          : dispatch({ type: "RENTAL_SELECTED", rentalId: rental.id })
+                      }
                       className={cx(
                         "flex w-full cursor-pointer flex-col gap-gutter-xs rounded border bg-light-surface-container-lowest p-gutter-sm text-left",
                         key === selectedRepoKey
@@ -168,13 +228,53 @@ export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
                       </span>
                       <span className="inline-flex items-center gap-gutter-xs text-label-sm text-success">
                         <Monitor size={14} aria-hidden />
-                        Running <RentalCostEstimate rental={rental} compact />
+                        Running <RentalUsage rental={rental} />
                       </span>
                     </button>
                   </li>
                 );
               })}
-              {visibleRentals.length === 0 && (
+              {visibleJobs.map((active) => (
+                <li
+                  key={active.job.id}
+                  className={cx(
+                    "flex flex-col gap-gutter-xs rounded border bg-light-surface-container-lowest p-gutter-sm",
+                    selectedRepoKey === `llm/${active.projectId}`
+                      ? "border-light-on-surface"
+                      : "border-light-outline-variant",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => openJob(active)}
+                    className="flex w-full cursor-pointer flex-col gap-gutter-xs text-left"
+                  >
+                    <span className="flex items-center justify-between gap-gutter-xs">
+                      <span className="truncate font-mono text-mono-sm">{jobName(active)}</span>
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-signal-orange" />
+                    </span>
+                    <span className="font-mono text-label-sm tabular-nums text-light-on-surface-variant">
+                      Hugging Face · {active.job.flavor}
+                    </span>
+                    <span className="inline-flex items-center gap-gutter-xs text-label-sm text-success">
+                      <Monitor size={14} aria-hidden />
+                      <HfJobUsage active={active} />
+                    </span>
+                  </button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    className="self-start"
+                    onClick={() => setPendingStop(active)}
+                  >
+                    Stop renting
+                  </Button>
+                </li>
+              ))}
+              {(stopError ?? hf.error) && (
+                <li className="p-gutter-sm text-body-sm text-error">{stopError ?? hf.error}</li>
+              )}
+              {visibleRentals.length === 0 && visibleJobs.length === 0 && (
                 <li className="p-gutter-sm text-body-sm text-light-on-surface-variant">
                   {query ? "No rentals match." : "No rentals yet. Start one from a project."}
                 </li>
@@ -191,10 +291,24 @@ export function Sidebar({ onAddProject }: { onAddProject: () => void }) {
         </Button>
       </div>
 
+      {pendingStop && (
+        <ConfirmDialog
+          title="Stop renting?"
+          message={`The GPU for ${jobName(pendingStop)} shuts down and its API stops answering.`}
+          confirmLabel="Stop renting"
+          onConfirm={() => void stopJob(pendingStop)}
+          onCancel={() => setPendingStop(null)}
+        />
+      )}
+
       {pendingRemove && (
         <ConfirmDialog
           title="Remove project?"
-          message={`Remove ${projectName(pendingRemove)} from your projects? Any running VM stays under Rentals.`}
+          message={
+            pendingRemove.source === "llm"
+              ? `Remove ${projectName(pendingRemove)}? A running deployment keeps billing until its time limit, so stop it first.`
+              : `Remove ${projectName(pendingRemove)} from your projects? Any running VM stays under Rentals.`
+          }
           confirmLabel="Remove"
           onConfirm={() => {
             remove(projectKey(pendingRemove));
@@ -214,6 +328,7 @@ function ProjectRow({
   lead,
   name,
   trail,
+  usage,
 }: {
   selected: boolean;
   onSelect: () => void;
@@ -221,6 +336,8 @@ function ProjectRow({
   lead: ReactNode;
   name: string;
   trail: string;
+  /** Time used and cost so far, for a project that is renting. */
+  usage: ReactNode;
 }) {
   return (
     <div
@@ -238,7 +355,10 @@ function ProjectRow({
       >
         <span className="flex min-w-0 items-center gap-gutter-xs">
           {lead}
-          <span className="truncate font-mono text-mono-sm">{name}</span>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate font-mono text-mono-sm">{name}</span>
+            {usage && <span className="text-label-sm text-success">{usage}</span>}
+          </span>
         </span>
         <span className="shrink-0 text-label-sm text-light-on-surface-variant group-focus-within:hidden group-hover:hidden">
           {trail}

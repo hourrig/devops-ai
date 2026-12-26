@@ -9,9 +9,8 @@ export type KeyValueStore = Pick<Storage, "getItem" | "setItem">;
 // Identifies a project across sources. Matches `repoKey` for GitHub projects
 // (`<account id>/<owner>/<repo>`) so a project and its rental share one key.
 export function projectKey(project: SavedProject): string {
-  return project.source === "github"
-    ? `${project.accountId}/${project.repo.fullName}`
-    : `local/${project.path}`;
+  if (project.source === "github") return `${project.accountId}/${project.repo.fullName}`;
+  return project.source === "local" ? `local/${project.path}` : `llm/${project.id}`;
 }
 
 export function projectName(project: SavedProject): string {
@@ -22,6 +21,7 @@ function isSavedProject(value: unknown): value is SavedProject {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   if (v.source === "github") return typeof v.accountId === "string" && typeof v.repo === "object" && v.repo !== null;
+  if (v.source === "llm") return typeof v.id === "string" && typeof v.name === "string";
   if (v.source === "local") return typeof v.path === "string" && typeof v.name === "string";
   return false;
 }

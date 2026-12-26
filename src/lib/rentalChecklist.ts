@@ -37,7 +37,7 @@ const STATUS_STEP_INDEX: Record<RentalStatus, number | "all-done" | "error"> = {
 // events (see `ansible::phase_for_tags` on the Rust side) — tracked while
 // status is PROVISIONING, giving real per-task granularity instead of the
 // single guessed "Creating VM" step below.
-const PROVISIONING_PHASES = ["user", "desktop", "packages", "clone", "toolchain"] as const;
+const PROVISIONING_PHASES = ["user", "desktop", "vllm", "packages", "clone", "toolchain"] as const;
 export type ProvisioningPhase = (typeof PROVISIONING_PHASES)[number];
 
 const PROVISIONING_PHASE_LABELS: Record<ProvisioningPhase, string> = {
@@ -46,15 +46,19 @@ const PROVISIONING_PHASE_LABELS: Record<ProvisioningPhase, string> = {
   packages: "Installing packages",
   clone: "Cloning repository",
   toolchain: "Installing project tools (mise)",
+  vllm: "Installing vLLM",
 };
 
 export function getChecklistSteps(
   status: RentalStatus,
   currentPhase?: string | null,
+  gpu = false,
 ): ChecklistStep[] {
   if (status === RentalStatus.PROVISIONING && currentPhase) {
-    const idx = PROVISIONING_PHASES.indexOf(currentPhase as ProvisioningPhase);
-    return PROVISIONING_PHASES.map((phase, i) => {
+    // The vLLM step only exists on GPU rentals.
+    const phases = PROVISIONING_PHASES.filter((p) => gpu || p !== "vllm");
+    const idx = phases.indexOf(currentPhase as ProvisioningPhase);
+    return phases.map((phase, i) => {
       const label = PROVISIONING_PHASE_LABELS[phase];
       if (idx === -1) return { label, state: "pending" };
       if (i < idx) return { label, state: "done" };

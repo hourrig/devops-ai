@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, Search } from "lucide-react";
+import { ArrowLeft, Code, FolderOpen, Search, Server } from "lucide-react";
 import { GITHUB_ACCOUNTS_CHANGED, emit } from "../lib/events";
 import { listGithubAccounts, listGithubRepos } from "../lib/github";
 import { matchesQuery } from "../lib/repoFilter";
@@ -24,6 +24,23 @@ const TABS: TabItem<Tab>[] = [
   { id: "local", label: "Local folder" },
 ];
 
+type Purpose = "workstation" | "llm";
+
+const PURPOSES: { id: Purpose; title: string; text: string; icon: typeof Code }[] = [
+  {
+    id: "workstation",
+    title: "Workstation for Coding",
+    text: "Code, build and test on a cloud VM.",
+    icon: Code,
+  },
+  {
+    id: "llm",
+    title: "Deploy a LLM with REST API",
+    text: "Run a model and call it from your own code.",
+    icon: Server,
+  },
+];
+
 function folderName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;
@@ -38,6 +55,7 @@ export function AddProjectModal({
   onAdded: (project: SavedProject) => void;
   onOpenSettings: () => void;
 }) {
+  const [purpose, setPurpose] = useState<Purpose | null>(null);
   const [tab, setTab] = useState<Tab>("import");
   const { projects, add } = useSavedProjects();
 
@@ -51,23 +69,93 @@ export function AddProjectModal({
     <Modal
       size="xl"
       title="Add project"
-      subtitle="Import a repository or add a folder from this machine."
+      subtitle={
+        purpose === null
+          ? "What do you want to do?"
+          : purpose === "workstation"
+            ? "Import a repository or add a folder from this machine."
+            : "Name your project. You pick the model and GPU next."
+      }
       onClose={onClose}
     >
-      <SegmentedTabs label="Project source" items={TABS} value={tab} onChange={setTab} />
-      {tab === "import" ? (
-        <ImportTab
-          saved={new Set(projects.map(projectKey))}
-          onAdd={addAndClose}
-          onOpenSettings={() => {
-            onClose();
-            onOpenSettings();
-          }}
-        />
+      {purpose === null ? (
+        <div className="grid grid-cols-1 gap-gutter-md md:grid-cols-2">
+          {PURPOSES.map(({ id, title, text, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setPurpose(id)}
+              className="flex cursor-pointer flex-col items-start gap-gutter-sm rounded-lg border border-light-outline-variant bg-light-surface-container-lowest p-gutter-lg text-left hover:border-light-on-surface hover:bg-light-surface-container-low"
+            >
+              <Icon size={24} aria-hidden />
+              <span className="text-title-md">{title}</span>
+              <span className="text-body-sm text-light-on-surface-variant">{text}</span>
+            </button>
+          ))}
+        </div>
       ) : (
-        <LocalTab saved={new Set(projects.map(projectKey))} onAdd={addAndClose} />
+        <>
+          <Button variant="ghost" size="sm" className="self-start" onClick={() => setPurpose(null)}>
+            <ArrowLeft size={16} aria-hidden />
+            Back
+          </Button>
+          {purpose === "llm" ? (
+            <LlmForm onAdd={addAndClose} />
+          ) : (
+            <>
+              <SegmentedTabs label="Project source" items={TABS} value={tab} onChange={setTab} />
+              {tab === "import" ? (
+                <ImportTab
+                  saved={new Set(projects.map(projectKey))}
+                  onAdd={addAndClose}
+                  onOpenSettings={() => {
+                    onClose();
+                    onOpenSettings();
+                  }}
+                />
+              ) : (
+                <LocalTab saved={new Set(projects.map(projectKey))} onAdd={addAndClose} />
+              )}
+            </>
+          )}
+        </>
       )}
     </Modal>
+  );
+}
+
+function LlmForm({ onAdd }: { onAdd: (project: SavedProject) => void }) {
+  const [name, setName] = useState("");
+
+  return (
+    <form
+      className="flex flex-col gap-gutter-md"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!name.trim()) return;
+        onAdd({
+          source: "llm",
+          // Also used as a Hugging Face job label, so letters and digits only.
+          id: crypto.randomUUID().replace(/-/g, ""),
+          name: name.trim(),
+          addedAt: new Date().toISOString(),
+        });
+      }}
+    >
+      <Field label="Project name">
+        <Input
+          autoFocus
+          maxLength={60}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="e.g. Support chatbot"
+          className="font-sans text-body-sm"
+        />
+      </Field>
+      <Button type="submit" variant="primary" className="self-end" disabled={!name.trim()}>
+        Save
+      </Button>
+    </form>
   );
 }
 

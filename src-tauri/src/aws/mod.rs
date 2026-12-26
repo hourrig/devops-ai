@@ -6,3 +6,4 @@ pub mod instance_types;
 pub mod keypair;
 pub mod network;
 pub mod pricing;
+pub mod quota;

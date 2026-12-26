@@ -11,7 +11,15 @@ const STEP_STYLE: Record<string, { icon: ReactNode; text: string }> = {
   error: { icon: <CircleX size={18} aria-hidden />, text: "text-error" },
 };
 
-export function RentalStateChecklist({ status, rentalId }: { status: RentalStatus; rentalId: string }) {
+export function RentalStateChecklist({
+  status,
+  rentalId,
+  gpu = false,
+}: {
+  status: RentalStatus;
+  rentalId: string;
+  gpu?: boolean;
+}) {
   const [currentPhase, setCurrentPhase] = useState<string | null>(null);
 
   useEffect(() => {
@@ -25,7 +33,7 @@ export function RentalStateChecklist({ status, rentalId }: { status: RentalStatu
     return () => unlisten?.();
   }, [rentalId, status]);
 
-  const steps = getChecklistSteps(status, currentPhase);
+  const steps = getChecklistSteps(status, currentPhase, gpu);
 
   return (
     <ul className="m-0 flex list-none flex-col gap-gutter-sm p-0 text-body-md">

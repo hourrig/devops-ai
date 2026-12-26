@@ -17,6 +17,17 @@ const PUBLIC_IPV4_USD_PER_HOUR: f64 = 0.005;
 /// price list when touching this table.
 const FALLBACK_INSTANCE_PRICES: &[(&str, f64)] = &[
     ("m5.2xlarge", 0.384),
+    // G5 (NVIDIA A10G) and G6 (NVIDIA L4), us-east-1 on-demand Linux.
+    ("g5.xlarge", 1.006),
+    ("g5.2xlarge", 1.212),
+    ("g5.4xlarge", 1.624),
+    ("g5.8xlarge", 2.448),
+    ("g5.16xlarge", 4.096),
+    ("g6.xlarge", 0.8048),
+    ("g6.2xlarge", 0.9776),
+    ("g6.4xlarge", 1.3232),
+    ("g6.8xlarge", 2.0144),
+    ("g6.16xlarge", 3.3968),
     ("c8i-flex.xlarge", 0.1696),
     ("c8i.xlarge", 0.1785),
     ("m8i-flex.xlarge", 0.2011),
@@ -194,6 +205,12 @@ mod tests {
             source: RateSource::Fallback,
         };
         assert!((rate.total() - 0.399_958).abs() < 1e-5);
+    }
+
+    #[test]
+    fn fallback_table_knows_the_gpu_sizes() {
+        assert_eq!(fallback_instance_price("g5.xlarge"), Some(1.006));
+        assert_eq!(fallback_instance_price("g6.xlarge"), Some(0.8048));
     }
 
     #[test]
